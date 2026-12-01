@@ -424,6 +424,7 @@ class MailPreviewForm : NovaForm
         pane.OnSummary = Summary;
         pane.OnDraft = Draft;
         pane.OnHandled = Handled;
+        pane.OnNotMine = NotMineAction;
         KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape) { if (!Embedded) Close(); }
@@ -492,6 +493,13 @@ class MailPreviewForm : NovaForm
             pane.ShowAi("✓ The draft is open in Outlook — check it, then press Send.");
         }
         catch (Exception e) { pane.ShowAi("⚠ " + e.Message); }
+    }
+
+    void NotMineAction(MailHit h)
+    {
+        NotMine.Mark(h);
+        Changed?.Invoke();
+        if (index < items.Count - 1) Go(1); else Draw();
     }
 
     void Handled(MailHit h)

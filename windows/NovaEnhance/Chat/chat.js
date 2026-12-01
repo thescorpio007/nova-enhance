@@ -286,6 +286,8 @@
 
   // ---------------------------------------------------------------- from Nova
   function onMsg(m) {
+    if (m && m.t === "ready") { renderReady(m.ready); return; }
+    if (m && m.t === "init" && m.ready) { renderReady(m.ready); }
     if (m.t === "init") {
       chats = m.chats || []; $("ai").textContent = m.ai ? "AI: " + m.ai : "No AI key — add one in Settings";
       $("sign").textContent = m.sign;
@@ -317,7 +319,7 @@
       var e = $("thinking"); if (e) { e.className = "thinking err"; e.textContent = "⚠ " + m.text; }
       else { var x = el("div", "thinking err", "⚠ " + m.text); $("msgs").appendChild(x); }
     } else if (m.t === "folder") { ctx.folder = m.path; drawChips(); }
-    else if (m.t === "files") { m.paths.forEach(function (p) { if (ctx.files.indexOf(p) < 0) ctx.files.push(p); }); drawChips(); }
+    else if (m.t === "files") { m.paths.forEach(function (p) { if (ctx.files.indexOf(p) < 0) ctx.files.push(p); }); drawChips(); refreshReady(); }
     else if (m.t === "emails") {
       var r = $("presults"); r.innerHTML = "";
       if (!m.list.length) r.appendChild(el("div", "muted small", m.note || "Nothing found."));
@@ -427,6 +429,33 @@
     var fs = e.dataTransfer && e.dataTransfer.files;
     if (fs) for (var i = 0; i < fs.length && i < 6; i++) sendFile(fs[i]);
   });
+  function refreshReady() {
+    var names = (ctx.files || []).join(" ") + " " + (ctx.folder || "");
+    var code = (names.match(/[A-Za-z]{2,6}-[A-Za-z]{2,6}-[A-Za-z]{2,4}-[A-Za-z]{2,4}-\d{3,6}|[A-Za-z]{2,5}-\d{3,6}/) || [""])[0];
+    var lower = names.toLowerCase(), tags = [];
+    if (/rfi/.test(lower)) tags.push("rfi");
+    if (/mar|wir|ssm|sds|pqs|shd|submittal|material/.test(lower)) tags.push("submittal");
+    if (/dwg|drawing|ifc|detail|plan/.test(lower)) tags.push("drawing");
+    if (/spec|division/.test(lower)) tags.push("spec");
+    if (/\.msg|\.eml|email|mail/.test(lower)) tags.push("email");
+    post({ t: "readyFor", tags: tags.join(" "), code: code });
+  }
+
+  function renderReady(list) {
+    var r = $("ready"); if (!r) return; r.innerHTML = "";
+    (list || []).forEach(function (p) {
+      var b = document.createElement("button");
+      b.textContent = p.chip;
+      b.title = p.text;
+      b.addEventListener("click", function () {
+        var inp = $("input"); inp.value = p.text; inp.focus();
+        try { fitInput(); } catch (e) {}
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      });
+      r.appendChild(b);
+    });
+  }
+
   if (W) W.addEventListener("message", function (e) { onMsg(e.data); });
   drawChips(); drawChat();
   post({ t: "init" });

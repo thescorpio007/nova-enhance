@@ -12,7 +12,7 @@ namespace NovaEnhance;
 /// </summary>
 class MailList : FlowLayoutPanel
 {
-    public Action<MailHit> OnSummary, OnDraft, OnSelect, OnHandled;
+    public Action<MailHit> OnSummary, OnDraft, OnSelect, OnHandled, OnNotMine;
     public bool Compact;
     /// <summary>✦ Prompts: group the list (project / sender / day), and the emails your instructions hid (shown on request).</summary>
     public Func<MailHit, string> GroupKey;
@@ -227,6 +227,13 @@ class MailList : FlowLayoutPanel
             wl.MaximumSize = new Size(width - 24, 0);
             card.Controls.Add(wl);
         }
+        // 🙅 proactive hint: this one may not need your action — one tap on the card's 🙅 button confirms it
+        if (!grey && !h.Sent && h.Status is "needs" or "week" && NotMine.Likely(h) is { Length: > 0 } nm)
+        {
+            var nl = Th.L("🙅 likely not for you — " + nm, 9.5f, Th.Warn);
+            nl.MaximumSize = new Size(width - 24, 0);
+            card.Controls.Add(nl);
+        }
         if (h.Summary.Length > 0)
         {
             var sl = Th.L("✦ " + h.Summary, 9.5f, textColor);
@@ -345,7 +352,7 @@ class ReadPane : Panel
     Button tabText, tabPreview, pics;
     Label previewNote;
     bool preview = true, allowRemote;
-    public Action<MailHit> OnSummary, OnDraft, OnHandled;
+    public Action<MailHit> OnSummary, OnDraft, OnHandled, OnNotMine;
     public MailHit Mail { get; private set; }
     Label aiBox;
 
@@ -440,6 +447,7 @@ class ReadPane : Panel
         btns.Controls.Add(Th.B(h.Sent ? "✦ Draft follow-up" : "✦ Draft reply", () => OnDraft?.Invoke(h), true));
         btns.Controls.Add(Th.B("💬 Talk about this email", () => Screens.MailAsk(h)));
         if (!h.Sent) btns.Controls.Add(Th.B("✓ Mark as handled", () => OnHandled?.Invoke(h)));
+        if (!h.Sent) btns.Controls.Add(Th.B("🙅 Not my action", () => OnNotMine?.Invoke(h)));
         btns.Controls.Add(Th.B("💾 Save as…", () => MailFile.SaveAs(h, FindForm())));
         btns.Controls.Add(Th.B("⧉ Copy as file", () => MailFile.Copy(h, FindForm())));
 
@@ -902,6 +910,7 @@ class AskForm : NovaForm
         list.OnSummary = Summary;
         list.OnDraft = Draft;
         list.OnHandled = MarkHandled;
+        list.OnNotMine = h => MarkHandled(h, "not my action");
         list.OnSelect = h => { filePreview.Visible = false; pane.Visible = true; pane.Show(h); };
         list.OnPick = () => pickBar.Refresh2();
         list.OnHandledMany = hs => { foreach (var h in hs) { hits.Remove(h); rawHits.Remove(h); } list.ClearPicks(); ShowList(); };
@@ -910,6 +919,7 @@ class AskForm : NovaForm
         pane.OnSummary = Summary;
         pane.OnDraft = Draft;
         pane.OnHandled = MarkHandled;
+        pane.OnNotMine = h => MarkHandled(h, "not my action");
 
         bottom = listHost.Add(Th.Row());
         follow = Th.Prose(Th.Box(false));
@@ -1750,16 +1760,19 @@ class AskForm : NovaForm
         else ShowMessage(text);
     }
 
-    void MarkHandled(MailHit h)
+    void MarkHandled(MailHit h) => MarkHandled(h, "");
+    void MarkHandled(MailHit h, string reason)
     {
-        Outstanding.MarkHandled(h, true);
-        NovaEnhance.Work.LogMail(h, "✓ Handled");
+        bool notMine = reason == "not my action";
+        if (notMine) NotMine.Mark(h); else { Outstanding.MarkHandled(h, true); NovaEnhance.Work.LogMail(h, "✓ Handled"); }
         lastHandled = h;
         var i = list.Order.IndexOf(h);
         hits.Remove(h); rawHits.Remove(h);
         ShowList();
         if (wide && list.Order.Count > 0) list.Select(list.Order[Math.Clamp(i, 0, list.Order.Count - 1)]);
-        info.Text = $"✓ “{h.Subject}” marked as handled — it won't show as waiting again (↩ Undo handled at the bottom).";
+        info.Text = notMine
+            ? $"🙅 “{h.Subject}” marked as not your action — hidden, and Nova is learning the pattern (↩ Undo at the bottom)."
+            : $"✓ “{h.Subject}” marked as handled — it won't show as waiting again (↩ Undo handled at the bottom).";
         undoBtn.Visible = true;
     }
 

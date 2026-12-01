@@ -39,6 +39,7 @@ static class EmailMenu
         {
             if (Outstanding.IsHandled(h)) Add("↩ Undo handled", () => { Outstanding.MarkHandled(h, false); Program.Tray?.ShowBalloonTip(3000, "Nova Enhance", "↩ It shows as waiting again (after the next refresh).", ToolTipIcon.Info); });
             else Add("✓ Mark as handled", () => { if (handled != null) handled(h); else { Outstanding.MarkHandled(h, true); Work.LogMail(h, "✓ Handled"); } });
+            if (!Outstanding.IsHandled(h)) Add("🙅 Not my action", () => { NotMine.Mark(h); if (handled != null) handled(h); Program.Balloon("Nova Enhance", "🙅 Marked as not your action — hidden, Nova is learning."); });
         }
         Add("📌 Save as task", () => Screens.Saved(Work.FromMail(h.Subject, null, "mail", new List<MailHit> { h }, "menu")));
         var add = new ToolStripMenuItem("➕ Add to a task");
@@ -266,6 +267,7 @@ class MailWindow : NovaForm
         };
         pane.OnDraft = m => EmailMenu.DraftTo(m, false, this);
         pane.OnHandled = m => { Outstanding.MarkHandled(m, true); Work.LogMail(m, "✓ Handled"); pane.ShowAi("✓ Marked as handled — it won't show as waiting again."); };
+        pane.OnNotMine = m => { NotMine.Mark(m); pane.ShowAi("🙅 Marked as not your action — hidden, and Nova is learning the pattern."); };
         Shown += (_, _) => pane.Show(h);
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
@@ -297,6 +299,13 @@ static class Bulk
                 foreach (var h in mine) { Outstanding.MarkHandled(h, true); Work.LogMail(h, "✓ Handled"); }
                 handledMany?.Invoke(mine);
                 Program.Balloon("Nova Enhance", $"✓ {mine.Count} emails marked as handled");
+            }));
+            l.Add(($"🙅 Not my action ({mine.Count})", () =>
+            {
+                if (!Sure(owner, "mark as not your action", mine.Count)) return;
+                foreach (var h in mine) NotMine.Mark(h);
+                handledMany?.Invoke(mine);
+                Program.Balloon("Nova Enhance", $"🙅 {mine.Count} marked as not your action — hidden, Nova is learning.");
             }));
             l.Add(("↩ Undo handled", () => { foreach (var h in mine) Outstanding.MarkHandled(h, false); Program.Balloon("Nova Enhance", "↩ They show as waiting again (after the next refresh)."); }));
         }

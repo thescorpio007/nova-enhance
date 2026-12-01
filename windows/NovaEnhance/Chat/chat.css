@@ -80,3 +80,8 @@ table.cmp tr.diff td{background:rgba(255,170,60,.10)}table.cmp tr.best td{backgr
 .chip.gclock{cursor:pointer}.chip.gclock.up{color:#FFC27A;border-color:#6B4A12}
 .grip{height:7px;margin:-4px 0 2px;cursor:ns-resize;border-radius:4px;background:linear-gradient(#2E3546,#2E3546) center/40px 3px no-repeat}.grip:hover{background:linear-gradient(#7C6CFF,#7C6CFF) center/60px 3px no-repeat}
 .localhits{margin:8px 0;padding:10px 12px;border:1px solid #2F5A3A;background:#132219;border-radius:10px}.localhits .lt{color:#8FE3A6;font-weight:bold;margin-bottom:6px;font-size:13px}.localhits a.lh{display:block;color:#D6E9DB;cursor:pointer;font-size:13px;padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.localhits a.lh:hover{color:#fff;text-decoration:underline}
+
+#ready{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 7px}
+#ready button{background:#1b2030;color:#cfd4e2;border:1px solid #2b3246;border-radius:16px;padding:5px 11px;font-size:12.5px;cursor:pointer}
+#ready button:hover{background:#242b40;border-color:#4b5680}
+#ready button.pin{border-color:#5b6cff;color:#c7ccff}

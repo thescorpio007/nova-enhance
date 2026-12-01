@@ -814,7 +814,8 @@ static class PhoneLink
             {
                 var id = a["i"]?.GetValue<long>() ?? 0;
                 var h = MailIndex.ByIds(new[] { id }, 1).FirstOrDefault() ?? throw new Exception("email not in the index");
-                Outstanding.MarkHandled(h, a["on"]?.GetValue<bool>() != false);
+                if (a["reason"]?.ToString() == "notmine") NotMine.Mark(h);
+                else Outstanding.MarkHandled(h, a["on"]?.GetValue<bool>() != false);
                 res = new JsonObject { ["ok"] = true };
                 break;
             }

@@ -34,12 +34,15 @@ static class Outstanding
 
     public static bool IsHandled(MailHit h) => Handled().Contains(h.Entry ?? "");
 
-    public static void MarkHandled(MailHit h, bool on)
+    public static void MarkHandled(MailHit h, bool on) => MarkHandled(h, on, "");
+
+    /// <summary>reason "" = handled by you · "not my action" = informational / someone else's (both hide it from the waiting list).</summary>
+    public static void MarkHandled(MailHit h, bool on, string reason)
     {
         JsonArray a;
         try { a = JsonNode.Parse(Store.Str("win_handled", "[]"))?.AsArray() ?? new JsonArray(); } catch { a = new JsonArray(); }
         var keep = a.OfType<JsonObject>().Where(o => o["e"]?.ToString() != h.Entry).Select(o => (JsonNode)o.DeepClone()).ToList();
-        if (on) keep.Add(new JsonObject { ["e"] = h.Entry, ["s"] = h.Subject, ["d"] = DateTime.Now.ToString("yyyy-MM-dd") });
+        if (on) keep.Add(new JsonObject { ["e"] = h.Entry, ["s"] = h.Subject, ["d"] = DateTime.Now.ToString("yyyy-MM-dd"), ["r"] = reason });
         Store.Set("win_handled", new JsonArray(keep.TakeLast(3000).ToArray()).ToJsonString());
         handled = null;
     }

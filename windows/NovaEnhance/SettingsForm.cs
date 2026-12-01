@@ -1326,6 +1326,19 @@ partial class SettingsForm : NovaForm
                  })
             Note(step, Th.Text);
         Note("Company Google Workspace accounts may need the admin to allow the app.");
+
+        page.Add(Th.Section("📓 NotebookLM (Gemini Notebook) sources"));
+        Note("Nova gathers each project's material — the folder addresses (local / server / Drive) and every Nova conversation about that project — into a per-project folder under Documents\\Nova Enhance\\NotebookLM. Open NotebookLM, open the matching notebook (Sea La Vie = SLV, C7 Reem = RS5-C7…), and add the folder or files in a couple of clicks (NotebookLM imports from Google Drive / a folder). Nova never writes to NotebookLM — consumer NotebookLM has no API.");
+        var nr = page.Add(Th.Row(false));
+        var nl = Th.L("", 9.5f, Th.Muted);
+        nr.Controls.Add(Th.B("📓 Prepare NotebookLM sources", () =>
+        {
+            nl.Text = "Preparing…";
+            Task.Run(() => { try { var msg = NotebookPrep.PrepareAll(s => BeginInvoke(new Action(() => nl.Text = s))); BeginInvoke(new Action(() => { nl.Text = msg; Shell.Open(NotebookPrep.Root); })); } catch (Exception ex) { BeginInvoke(new Action(() => nl.Text = "⚠ " + ex.Message)); } });
+        }, true));
+        nr.Controls.Add(Th.B("📁 Open the folder", () => Shell.Open(NotebookPrep.Root)));
+        nr.Controls.Add(Th.B("🌐 Open NotebookLM", () => Shell.Open("https://notebooklm.google.com")));
+        page.Add(nl);
     }
 
     // ------------------------------------------------------------------ Shortcuts
@@ -1495,6 +1508,46 @@ partial class SettingsForm : NovaForm
     // ------------------------------------------------------------------ ✦ Prompts
     void PromptsPage()
     {
+        page.Add(Th.Section("✨ Ready prompts (one-tap chips above every ask box)"));
+        Note("These appear as chips in Nova Chat, Search for email and Ask Nova, tailored to the subject. Edit the wording, add your own, turn them on/off, 📌 pin, and drag the order with ▲ ▼. [code] [project] [tower] [zone] are filled in from what you're looking at. Saved with your Brain, so they reach the phone too.");
+        var host = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Width = Math.Max(700, page.ClientSize.Width - 70), BackColor = Color.Transparent };
+        page.Add(host);
+        var items = ReadyPrompts.All();
+        void Persist() => ReadyPrompts.Save(items);
+        void Rebuild()
+        {
+            host.Controls.Clear();
+            for (int i = 0; i < items.Count; i++)
+            {
+                var p = items[i]; int idx = i;
+                var card = new Panel { AutoSize = true, Width = host.Width - 24, BackColor = Th.Card, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 6) };
+                var col = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Dock = DockStyle.Fill, BackColor = Color.Transparent };
+                var top = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = Color.Transparent };
+                var chip = new TextBox { Text = p.Chip, Width = 220, BackColor = Th.Bg, ForeColor = Th.Text, Font = Th.F(10), BorderStyle = BorderStyle.FixedSingle };
+                chip.TextChanged += (_, _) => { p.Chip = chip.Text; Persist(); };
+                var on = new CheckBox { Text = "on", Checked = p.On, ForeColor = Th.Muted, AutoSize = true, Font = Th.F(9) };
+                on.CheckedChanged += (_, _) => { p.On = on.Checked; Persist(); };
+                var pin = new CheckBox { Text = "📌 pin", Checked = p.Pin, ForeColor = Th.Muted, AutoSize = true, Font = Th.F(9) };
+                pin.CheckedChanged += (_, _) => { p.Pin = pin.Checked; Persist(); };
+                top.Controls.Add(Th.L("Chip:", 9.5f, Th.Muted)); top.Controls.Add(chip); top.Controls.Add(on); top.Controls.Add(pin);
+                top.Controls.Add(Th.B("▲", () => { if (idx > 0) { (items[idx - 1], items[idx]) = (items[idx], items[idx - 1]); Persist(); Rebuild(); } }));
+                top.Controls.Add(Th.B("▼", () => { if (idx < items.Count - 1) { (items[idx + 1], items[idx]) = (items[idx], items[idx + 1]); Persist(); Rebuild(); } }));
+                top.Controls.Add(Th.B("🗑", () => { items.RemoveAt(idx); Persist(); Rebuild(); }));
+                col.Controls.Add(top);
+                var txt = new TextBox { Text = p.Text, Multiline = true, Width = card.Width - 40, Height = 46, BackColor = Th.Bg, ForeColor = Th.Text, Font = Th.F(9.5f), BorderStyle = BorderStyle.FixedSingle, ScrollBars = ScrollBars.Vertical };
+                txt.TextChanged += (_, _) => { p.Text = txt.Text; Persist(); };
+                col.Controls.Add(txt);
+                card.Controls.Add(col);
+                host.Controls.Add(card);
+            }
+            var bar = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, BackColor = Color.Transparent };
+            bar.Controls.Add(Th.B("➕ Add a prompt", () => { items.Add(new ReadyPrompts.P { Chip = "New prompt", Text = "" }); Persist(); Rebuild(); }, true));
+            bar.Controls.Add(Th.B("↺ Reset to the 12 defaults", () => { if (MessageBox.Show("Replace your ready prompts with the 12 defaults?", "Nova Enhance", MessageBoxButtons.YesNo) == DialogResult.Yes) { ReadyPrompts.Reset(); items = ReadyPrompts.All(); Rebuild(); } }));
+            host.Controls.Add(bar);
+        }
+        Rebuild();
+
+        page.Add(Th.Section("✎ More instructions (email filtering)"));
         Note("Write what you want in your own words under any question (✎ More instructions): Nova turns it into rules on this PC, an optional AI check of each email, grouping and an Excel / Word / CSV file. Choose here what suits you — every question can still change the level.");
         page.Add(Th.Section("Default filter level"));
         Opt(new[] { ("A", "A · Rules on this PC only — exclude, only, from, attachments, days, group, export. Fast; nothing extra is sent."),

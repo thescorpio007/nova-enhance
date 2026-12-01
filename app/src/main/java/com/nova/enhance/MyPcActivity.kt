@@ -1203,6 +1203,7 @@ class MyPcActivity : BaseActivity() {
         b("📄 Formatted", true) { formatted(h) }
         b("✦ Draft reply") { draft(h) }
         b("✓ Handled") { pcDo("handled", JSONObject().put("i", h.id).put("on", true), "✓ Marked as handled on your PC") }
+        b("🙅 Not my action") { pcDo("handled", JSONObject().put("i", h.id).put("on", true).put("reason", "notmine"), "🙅 Marked as not your action — Nova is learning") }
         b("↗ Share") { shareMenu(h) }
         b("🎓 Teach the Brain") { teachBrain(h) }
         body.addView(sv, Ui.lp(top = Ui.dp(c, 8)))

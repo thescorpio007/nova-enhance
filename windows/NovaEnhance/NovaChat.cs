@@ -83,7 +83,10 @@ class NovaChat
             switch (m["t"]?.ToString())
             {
                 case "init":
-                    Post(new JsonObject { ["t"] = "init", ["ai"] = Ai.LabelOf(Ai.Current()) ?? "", ["sign"] = Program.Sign, ["chats"] = List(), ["text"] = PendingText, ["guided"] = GuidedInfo() });
+                    Post(new JsonObject { ["t"] = "init", ["ai"] = Ai.LabelOf(Ai.Current()) ?? "", ["sign"] = Program.Sign, ["chats"] = List(), ["text"] = PendingText, ["guided"] = GuidedInfo(), ["ready"] = ReadyPrompts.ForWeb("") });
+                    break;
+                case "readyFor":
+                    Post(new JsonObject { ["t"] = "ready", ["ready"] = ReadyPrompts.ForWeb(m["tags"]?.ToString() ?? "", m["project"]?.ToString() ?? "", m["code"]?.ToString() ?? "") });
                     PendingText = null;
                     break;
                 case "open":
@@ -515,6 +518,22 @@ class NovaChat
                     sources.Add(new Src { Kind = "email", Entry = parts.Length > 1 ? parts[1] : "", Store = parts.Length > 2 ? parts[2] : "", Label = p.Loc, Text = p.Text });
                 }
                 foreach (var p in ns.Memory.Concat(ns.History)) sources.Add(new Src { Kind = "note", Label = p.Loc, Text = p.Text });
+                // ☁ Google Drive too (so a "show me these documents" also finds docs that live only on Drive, with an open link).
+                if (docsOk && GDrive.SignedIn && !Projects.Private.IsMatch(searchText))
+                    try
+                    {
+                        var codes = Revisions.Numbers(searchText).Take(4).DefaultIfEmpty(proj?.Code ?? searchText).ToList();
+                        var have = new HashSet<string>(sources.Where(x => x.Kind is "file" or "passage").Select(x => System.IO.Path.GetFileName(x.Path ?? "").ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
+                        foreach (var code in codes.Distinct(StringComparer.OrdinalIgnoreCase))
+                        {
+                            foreach (var df in await GDrive.FullText(code, 4))
+                            {
+                                if (df.Mime == GDrive.Folder || !have.Add(df.Name.ToLowerInvariant())) continue;
+                                sources.Add(new Src { Kind = "file", Path = df.Name, Remote = df.Id + "|" + df.Mime, Label = "☁ Google Drive · " + df.Name, Text = "(Google Drive file — open the link to read it)" });
+                            }
+                        }
+                    }
+                    catch (Exception de) { Log.Warn("Nova Chat", "Drive search: " + de.Message); }
                 // ⚡ What Nova found on this PC is shown at once — the AI writes the answer after (you can open them while it works).
                 var found = sources.Where(x => x.Kind is "passage" or "email" or "file").Take(10).ToList();
                 if (found.Count > 0)
@@ -549,7 +568,8 @@ class NovaChat
         var sys = new StringBuilder("You are Nova, the user's assistant in Nova Enhance for Windows. Reply in the language of the question. ");
         if (sources.Count > 0)
             sys.Append("Numbered extracts from the user's own files and emails are given. Use them first, quote exact values (dimensions, ratings, codes, clauses, dates), and after each fact taken from them put its number in square brackets, e.g. [2]. " +
-                       "If two extracts disagree, write a line starting with ⚠ and cite both. If the extracts do not contain the answer, say so plainly, then you may add general knowledge clearly marked as such. Never invent document content. " + NovaSearch.Authority);
+                       "If two extracts disagree, write a line starting with ⚠ and cite both. If the extracts do not contain the answer, say so plainly, then you may add general knowledge clearly marked as such. Never invent document content. " +
+                       "NEVER state or guess where a document is stored — no folder paths, drive letters, PMIS/CDE locations or \"likely folder\" tables. Refer to a document ONLY if it appears in the numbered sources (the user opens it from the Sources list / its link). For any document the user asks for that is NOT in the sources, write exactly \"(not found in your data — try Deep search or the live server)\" instead of guessing a location. " + NovaSearch.Authority);
         else sys.Append("Answer from general knowledge and say when something must be checked against the project documents or the local code/authority. ");
         sys.Append(detailed ? "Give a complete, well-structured answer with headings or bullets where useful. " : "Be concise: the direct answer first, then at most 6 short lines or bullets. ");
         if (sources.Any(x => x.Kind == "file"))
