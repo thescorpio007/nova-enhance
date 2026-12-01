@@ -17,7 +17,7 @@ static class NotMine
     public static string Likely(MailHit h)
     {
         if (h == null || h.Sent) return "";
-        var inTo = Assistant.InTo(h);
+        var inTo = BriefLogic.InTo(h);
         var body = (h.FirstLines(600) ?? "").ToLowerInvariant();
         var from = ((h.FromName ?? "") + " " + (h.FromAddr ?? "")).ToLowerInvariant();
         bool fromDc = DcHints.Any(from.Contains);
