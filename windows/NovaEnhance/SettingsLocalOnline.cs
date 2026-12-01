@@ -34,7 +34,9 @@ partial class SettingsForm
             bb.Controls.Add(Th.B("✗ Clear", () => { loSel.Clear(); Draw(LoSection); }));
         }
 
-        foreach (var proj in Projects.All().Where(p => p.Code.Length > 0))
+        // Projects that HAVE folders added float to the top; empty ones sink to the bottom (stable within each group).
+        foreach (var proj in Projects.All().Where(p => p.Code.Length > 0)
+                     .OrderByDescending(p => (p.Sources?.Count ?? 0) > 0))
         {
             page.Add(Th.Section($"■ {proj.Code} · {proj.Name}"));
             var srcs = proj.Sources ?? new();
@@ -49,19 +51,51 @@ partial class SettingsForm
         }
     }
 
+    static readonly Color NamesBlue = Color.FromArgb(0x4A, 0xA3, 0xFF);
+    static readonly Color ReadGreen = Color.FromArgb(0x39, 0xD3, 0x6A);
+
+    static bool SafeExists(string p) { try { return Directory.Exists(p); } catch { return false; } }
+
     void SourceRow(string code, ProjectSource s, bool online)
     {
         var r = page.Add(Th.Row(false));
         var cb = Th.Check("", loSel.Contains(s.Path), on => { if (on) loSel.Add(s.Path); else loSel.Remove(s.Path); Draw(LoSection); });
         cb.Margin = new Padding(0, 4, 2, 0);
         r.Controls.Add(cb);
-        var listed = Projects.Status.TryGetValue(s.Path, out var st) && st.Phase == "listed";
-        r.Controls.Add(Th.L(listed ? "●" : "○", 11, listed ? Th.Good : Th.Muted));
+
+        Projects.Status.TryGetValue(s.Path, out var st);
+        bool listed = st != null && st.Phase == "listed";
+        bool listing = st != null && st.Phase == "listing";
+        int namesPct = listed ? 100 : listing ? (st.Expected > 0 ? Math.Clamp(st.Files * 100 / st.Expected, 1, 99) : 50) : 0;
+        int readPct = (st != null && st.Files > 0) ? Math.Clamp(st.Read * 100 / st.Files, 0, 100) : 0;
+        bool reading = listed && readPct > 0 && readPct < 100;
+        bool reachable = listed || listing || (!online && SafeExists(s.Path));
+        // 🟢 reachable / under review (🟡 while actively listing or reading now) · 🔴 not reachable / errored
+        var kind = !reachable ? Lights.Kind.Red : (listing || reading) ? Lights.Kind.Yellow : Lights.Kind.Green;
+        r.Controls.Add(new PictureBox { Image = Lights.Image(kind, 13), Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 3, 2, 0) });
+
         r.Controls.Add(Th.L(online ? "🏢 Online" : "💻 Local", 10, online ? Th.AccentText : Th.Text, true));
         r.Controls.Add(Th.L(s.Path, 9.5f, Th.Text));
-        r.Controls.Add(Th.L("· " + s.Kind + (s.Depth == "text" ? " · ⚡ reads text" : " · names") + (listed ? $" · {st.Files:N0} files" : " · ⏳"), 9.5f, Th.Muted));
+        r.Controls.Add(Th.L("· " + s.Kind + " ·", 9.5f, Th.Muted));
+        // 📇 blue = file-name listing · 📖 green = read inside — like the main indexing window, per source
+        r.Controls.Add(Bar("📇", NamesBlue, namesPct, reachable));
+        r.Controls.Add(Bar("📖", ReadGreen, s.Depth == "text" ? readPct : -1, reachable));
         r.Controls.Add(Th.B("✎", () => EditSource(code, s)));
         r.Controls.Add(Th.B("🗑", () => RemoveOne(s.Path)));
+    }
+
+    /// <summary>A small progress pill: icon + a colored bar + a short figure. pct &lt; 0 = "names only" (reading off); shown as "–".</summary>
+    static Control Bar(string icon, Color col, int pct, bool reachable)
+    {
+        var host = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = Color.Transparent, Margin = new Padding(8, 0, 0, 0) };
+        host.Controls.Add(Th.L(icon, 9.5f));
+        var track = new Panel { Width = 72, Height = 7, BackColor = Color.FromArgb(0x26, 0x2D, 0x39), Margin = new Padding(3, 6, 3, 0) };
+        int w = !reachable || pct < 0 ? 0 : Math.Clamp(72 * pct / 100, 0, 72);
+        if (w > 0) track.Controls.Add(new Panel { Width = w, Height = 7, BackColor = col, Dock = DockStyle.Left });
+        host.Controls.Add(track);
+        string fig = !reachable ? "⚠" : pct < 0 ? "names" : pct >= 100 ? "✓" : pct <= 0 ? "⏳" : pct + "%";
+        host.Controls.Add(Th.L(fig, 9f, !reachable ? Color.FromArgb(0xFF, 0x8E, 0x8E) : Th.Muted));
+        return host;
     }
 
     void EmptyRow(string code, bool online)

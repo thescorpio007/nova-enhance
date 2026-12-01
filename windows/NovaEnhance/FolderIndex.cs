@@ -170,6 +170,13 @@ static class FolderIndex
                 Exec(c, "CREATE INDEX IF NOT EXISTS links_b ON links(b);");
                 Exec(c, "CREATE TABLE IF NOT EXISTS creg(project TEXT, path TEXT, j TEXT, PRIMARY KEY(project, path));");
                 Exec(c, "CREATE TABLE IF NOT EXISTS cregmeta(project TEXT PRIMARY KEY, built INTEGER, files INTEGER, eyes TEXT);");
+                // 📇 the file-name catalogue (every project file name) and the skip list live in this SAME shared DB, so they
+                // are created — and re-created on a rebuild — together with the tables above. (Projects.Db() also ensures them,
+                // but if the DB is deleted and rebuilt its one-time flag would not re-run, which caused "no such table: pnames".)
+                Exec(c, "CREATE TABLE IF NOT EXISTS pnames(path TEXT PRIMARY KEY, root TEXT, name TEXT, ext TEXT, size INTEGER, mtime INTEGER, seen INTEGER);");
+                Exec(c, "CREATE INDEX IF NOT EXISTS pnames_root ON pnames(root);");
+                Exec(c, "CREATE INDEX IF NOT EXISTS pnames_name ON pnames(name);");
+                Exec(c, "CREATE TABLE IF NOT EXISTS pskip(path TEXT PRIMARY KEY, why TEXT, at INTEGER);");
                 try
                 {
                     Exec(c, "CREATE VIRTUAL TABLE IF NOT EXISTS segs_fts USING fts5(text, content='segs', content_rowid='id', tokenize='unicode61 remove_diacritics 2');");
