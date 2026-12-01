@@ -741,15 +741,73 @@ class NovaChat
         return sb.ToString();
     }
 
+    static string Safe(string s) => string.Join("_", Regex.Replace(s ?? "", @"\s+", " ").Trim().Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.');
+
+    /// <summary>The submittal / subject the review is about — the attached file's name, else the first source's file, else the chat title.</summary>
+    static string SubmittalName(JsonObject chat, JsonArray msgs)
+    {
+        foreach (var mo in msgs.OfType<JsonObject>())
+            foreach (var s in (mo["sources"] as JsonArray ?? new()).OfType<JsonObject>())
+            {
+                var p = s["path"]?.ToString() ?? "";
+                if (p.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return Path.GetFileNameWithoutExtension(p);
+            }
+        var t = chat?["title"]?.ToString() ?? "Nova Chat review";
+        return t.Length > 70 ? t[..70] : t;
+    }
+
+    /// <summary>Extract the cited page beside the Word file (a real PDF, else a page image); returns the relative link, or a file:// link to the original if neither works.</summary>
+    static string ExtractOrLink(string src, int page, string dir, int n)
+    {
+        var stem = Safe(Path.GetFileNameWithoutExtension(src));
+        if (stem.Length > 40) stem = stem[..40];
+        if (src.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && page > 0)
+        {
+            var outPdf = Path.Combine(dir, $"ref{n:00}_{stem}_p{page}.pdf");
+            if (PdfExtract.Page(src, page, outPdf)) return Path.GetFileName(outPdf).Replace(" ", "%20");
+            var outPng = Path.Combine(dir, $"ref{n:00}_{stem}_p{page}.png");
+            if (PdfExtract.PageImage(src, page, outPng).Length > 0) return Path.GetFileName(outPng).Replace(" ", "%20");
+        }
+        // last resort: a direct link to the original file at its page (works while it is reachable)
+        return "file:///" + src.Replace('\\', '/').Replace(" ", "%20") + (page > 0 ? "#page=" + page : "");
+    }
+
     void SaveWord(string id, int idx)
     {
-        var (chat, a, q) = Pick(id, idx);
-        if (a == null) return;
-        var dir = Path.Combine(Dir, "Saved");
+        var chat = Load(id);
+        var msgs = chat?["messages"] as JsonArray;
+        if (msgs == null || msgs.Count == 0) return;
+
+        // A folder named after the submittal, in Nova's main folder, holds the Word report + the extracted pages beside it.
+        var subName = SubmittalName(chat, msgs);
+        var dir = Path.Combine(Paths.Root, "Reviews", Safe(subName));
         Directory.CreateDirectory(dir);
-        var name = Regex.Replace(q.Length > 50 ? q[..50] : q, @"[\\/:*?""<>|\r\n]", " ").Trim();
-        var path = Path.Combine(dir, $"{DateTime.Now:yyyy-MM-dd HHmm} {name}.docx");
-        Docx.Write(path, "Nova Chat", q, WithSourceList(a), Program.Sign);
+
+        var body = new StringBuilder();
+        var sources = new List<(string Label, string Url)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int n = 0;
+        foreach (var mo in msgs.OfType<JsonObject>())
+        {
+            var q = mo["question"]?.ToString() ?? "";
+            var ans = mo["text"]?.ToString() ?? "";
+            if (q.Length > 0) body.Append("### Question\n").Append(q).Append('\n');
+            if (ans.Length > 0) body.Append("### Answer\n").Append(ans).Append("\n\n");
+            foreach (var s in (mo["sources"] as JsonArray ?? new()).OfType<JsonObject>())
+            {
+                var sp = s["path"]?.ToString() ?? "";
+                if (sp.Length == 0) continue;
+                var go = s["goto"]?.ToString() ?? "";
+                int page = 0; var mp = Regex.Match(go, @"page:(\d+)"); if (mp.Success) int.TryParse(mp.Groups[1].Value, out page);
+                if (!seen.Add(sp + "#" + page)) continue;
+                var label = s["label"]?.ToString() ?? Path.GetFileName(sp);
+                sources.Add((label, ExtractOrLink(sp, page, dir, ++n)));
+            }
+        }
+
+        var meta = $"Nova Chat · {DateTime.Now:dd MMM yyyy HH:mm} · {subName}";
+        var path = Path.Combine(dir, Safe(subName) + " — Review.docx");
+        Docx.WriteReport(path, "Submittal Compliance Review", meta, body.ToString(), sources, Program.Sign);
         Shell.Select(path);
     }
 
@@ -775,30 +833,134 @@ class NovaChat
     }
 }
 
-/// <summary>A plain Word file (.docx) without Word: title, question, answer.</summary>
+/// <summary>
+/// A Word file (.docx) built by hand — now with real formatting: markdown headings (#/##/###), bullet and numbered lists,
+/// **bold**, real tables from “| a | b |” rows (coloured ✓/✗/⚠), and clickable hyperlinks for the sources. Designed by A.HAMROUNI
+/// </summary>
 static class Docx
 {
-    static string X(string s) => System.Security.SecurityElement.Escape(s ?? "") ?? "";
+    static string X(string s) => System.Security.SecurityElement.Escape(System.Net.WebUtility.HtmlDecode(s ?? "")) ?? "";
 
-    static string P(string text, bool bold = false, int size = 22, string color = null) =>
-        "<w:p><w:r><w:rPr>" + (bold ? "<w:b/>" : "") + (color != null ? $"<w:color w:val=\"{color}\"/>" : "") + $"<w:sz w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{X(text)}</w:t></w:r></w:p>";
-
-    public static void Write(string path, string title, string question, string body, string sign)
+    // a run of text, honouring inline **bold**
+    static string Runs(string text, int size = 21, string color = null)
     {
         var sb = new StringBuilder();
-        sb.Append(P(title, true, 32, "5B4BDB"));
-        sb.Append(P(DateTime.Now.ToString("dd MMM yyyy HH:mm"), false, 18, "777777"));
-        if (!string.IsNullOrWhiteSpace(question)) { sb.Append(P("Question", true, 24)); sb.Append(P(question)); }
-        sb.Append(P("Answer", true, 24));
-        foreach (var line in (body ?? "").Replace("\r", "").Split('\n')) sb.Append(P(line.Replace("**", "")));
-        sb.Append(P(sign, false, 18, "7C6CFF"));
-        var doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" + sb +
+        bool bold = false;
+        foreach (var part in Regex.Split(text ?? "", @"\*\*"))
+        {
+            if (part.Length > 0)
+                sb.Append("<w:r><w:rPr>").Append(bold ? "<w:b/>" : "").Append(color != null ? $"<w:color w:val=\"{color}\"/>" : "")
+                  .Append($"<w:sz w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{X(part)}</w:t></w:r>");
+            bold = !bold;
+        }
+        return sb.ToString();
+    }
+
+    static string P(string inner, string ppr = "") => $"<w:p>{ppr}{inner}</w:p>";
+
+    static string Heading(string text, int size, string color) =>
+        P($"<w:r><w:rPr><w:b/><w:color w:val=\"{color}\"/><w:sz w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{X(text)}</w:t></w:r>",
+          "<w:pPr><w:spacing w:before=\"180\" w:after=\"40\"/></w:pPr>");
+
+    static string Table(List<string[]> rows)
+    {
+        const string b = "<w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/><w:left w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/><w:right w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:color=\"D8D8E0\"/></w:tblBorders>";
+        var sb = new StringBuilder($"<w:tbl><w:tblPr><w:tblW w:w=\"5000\" w:type=\"pct\"/>{b}</w:tblPr>");
+        for (int ri = 0; ri < rows.Count; ri++)
+        {
+            bool head = ri == 0;
+            sb.Append("<w:tr>");
+            foreach (var cellRaw in rows[ri])
+            {
+                var cell = cellRaw.Trim();
+                string shd = head ? "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"5B4BDB\"/>" : "";
+                string color = head ? "FFFFFF" : cell == "✓" ? "1A9E44" : cell == "✗" ? "C42B2B" : cell == "⚠" ? "C87F00" : null;
+                string rpr = "<w:rPr>" + (head ? "<w:b/>" : "") + (color != null ? $"<w:color w:val=\"{color}\"/>" : "") + "<w:sz w:val=\"18\"/></w:rPr>";
+                sb.Append($"<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/>{shd}</w:tcPr><w:p><w:r>{rpr}<w:t xml:space=\"preserve\">{X(cell)}</w:t></w:r></w:p></w:tc>");
+            }
+            sb.Append("</w:tr>");
+        }
+        return sb.Append("</w:tbl><w:p/>").ToString();
+    }
+
+    // Markdown body → Word XML
+    static string RenderBody(string body)
+    {
+        var sb = new StringBuilder();
+        var lines = (body ?? "").Replace("\r", "").Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var t = lines[i].Trim();
+            if (t.Length == 0) continue;
+            if (t.StartsWith("### ")) { sb.Append(Heading(t[4..], 24, "5B4BDB")); continue; }
+            if (t.StartsWith("## ")) { sb.Append(Heading(t[3..], 26, "2A2D34")); continue; }
+            if (t.StartsWith("# ")) { sb.Append(Heading(t[2..], 30, "2A2D34")); continue; }
+            if (t.StartsWith("|"))
+            {
+                var rows = new List<string[]>();
+                while (i < lines.Length && lines[i].Trim().StartsWith("|"))
+                {
+                    var cells = lines[i].Trim().Trim('|').Split('|').Select(c => c.Trim()).ToArray();
+                    if (!cells.All(c => Regex.IsMatch(c, @"^:?-{2,}:?$"))) rows.Add(cells);   // skip the “---” separator row
+                    i++;
+                }
+                i--;
+                if (rows.Count > 0) sb.Append(Table(rows));
+                continue;
+            }
+            if (t.StartsWith("* ") || t.StartsWith("- ") || t.StartsWith("•") || t.StartsWith("▶"))
+            {
+                var txt = "•  " + Regex.Replace(t, @"^[\*\-•▶]\s*", "");
+                sb.Append(P(Runs(txt), "<w:pPr><w:ind w:left=\"360\" w:hanging=\"170\"/><w:spacing w:after=\"20\"/></w:pPr>"));
+                continue;
+            }
+            var num = Regex.Match(t, @"^(\d+)[.)]\s+(.*)$");
+            if (num.Success) { sb.Append(P(Runs(num.Groups[1].Value + ".  " + num.Groups[2].Value), "<w:pPr><w:ind w:left=\"360\" w:hanging=\"170\"/><w:spacing w:after=\"20\"/></w:pPr>")); continue; }
+            sb.Append(P(Runs(t)));
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The simple export (kept for all callers): a title, an optional question, and a markdown body.</summary>
+    public static void Write(string path, string title, string question, string body, string sign) =>
+        WriteReport(path, title, DateTime.Now.ToString("dd MMM yyyy HH:mm"),
+                    (string.IsNullOrWhiteSpace(question) ? "" : "### Question\n" + question + "\n") + body, null, sign);
+
+    /// <summary>The rich export: markdown body + a Sources section of clickable hyperlinks (local file, relative path, or URL).</summary>
+    public static void WriteReport(string path, string title, string meta, string body, List<(string Label, string Url)> sources, string sign)
+    {
+        var sb = new StringBuilder();
+        sb.Append(Heading(title, 34, "5B4BDB"));
+        if (!string.IsNullOrWhiteSpace(meta)) sb.Append(P($"<w:r><w:rPr><w:color w:val=\"777777\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">{X(meta)}</w:t></w:r>"));
+        sb.Append(RenderBody(body));
+
+        var rels = new StringBuilder();
+        if (sources is { Count: > 0 })
+        {
+            sb.Append(Heading("Sources — click to open at the exact page", 24, "5B4BDB"));
+            int k = 0;
+            foreach (var (label, url) in sources)
+            {
+                k++;
+                var rid = "rIdL" + k;
+                rels.Append($"<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{X(url)}\" TargetMode=\"External\"/>");
+                sb.Append(P($"<w:r><w:rPr><w:b/><w:sz w:val=\"20\"/></w:rPr><w:t xml:space=\"preserve\">[{k}] </w:t></w:r>" +
+                            $"<w:hyperlink r:id=\"{rid}\"><w:r><w:rPr><w:color w:val=\"2456C8\"/><w:u w:val=\"single\"/><w:sz w:val=\"20\"/></w:rPr><w:t xml:space=\"preserve\">{X(label)}</w:t></w:r></w:hyperlink>",
+                            "<w:pPr><w:spacing w:after=\"10\"/></w:pPr>"));
+            }
+        }
+        sb.Append(P($"<w:r><w:rPr><w:color w:val=\"7C6CFF\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">{X(sign)}</w:t></w:r>", "<w:pPr><w:spacing w:before=\"300\"/></w:pPr>"));
+
+        var doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>" + sb +
                   "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>";
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (File.Exists(path)) File.Delete(path);
         using var z = ZipFile.Open(path, ZipArchiveMode.Create);
         void Add(string name, string content) { using var w = new StreamWriter(z.CreateEntry(name).Open(), new UTF8Encoding(false)); w.Write(content); }
         Add("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
         Add("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
         Add("word/document.xml", doc);
+        Add("word/_rels/document.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" + rels + "</Relationships>");
     }
 }
