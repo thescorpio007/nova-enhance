@@ -93,6 +93,9 @@ static class OfficeVpn
     public static int DtlsWait { get => Math.Clamp(Store.Int("win_vpn_dtlswait", 25), 5, 120); set => Store.SetInt("win_vpn_dtlswait", value); }
     public static string Proxy { get => Store.Str("win_vpn_proxy", ""); set => Store.Set("win_vpn_proxy", value); }
     public static bool StartWithWindows { get => Store.Bool("win_vpn_boot", true); set => Store.SetBool("win_vpn_boot", value); }
+    /// <summary>When Nova starts: "connect" = dial at start · "off" = stay off until you press Connect (DEFAULT) · "ask" = ask the first time a feature needs the office server.</summary>
+    public static string StartMode { get => Store.Str("win_vpn_startmode", "off"); set => Store.Set("win_vpn_startmode", value); }
+    static bool asked;   // "ask" mode: only prompt once per run until answered
     public static int IdleHours { get => Store.Int("win_vpn_idle", 0); set => Store.SetInt("win_vpn_idle", value); }
     public static string EngineLog => Path.Combine(VpnHelper.Dir, "openconnect.log");
 
@@ -333,6 +336,27 @@ static class OfficeVpn
         tries = 0;
         lastTry = DateTime.MinValue;
         wake.Set();
+    }
+
+    /// <summary>
+    /// A feature is about to use the office server. Already up → true at once. In "ask" mode and down → ask once
+    /// ("Connect to the office VPN now?"); connect on Yes. In "off" mode Nova stays quiet (the user connects from the 🌐 icon).
+    /// Returns true when the VPN is up or now connecting.
+    /// </summary>
+    public static bool EnsureUpForServer(string reason = "")
+    {
+        if (!On) return false;
+        if (Now is State.Up or State.UpNoServer) return true;
+        if (Want || Now is State.Connecting) return true;           // already on its way
+        if (StartMode == "connect") { Connect(); return true; }     // (watchdog would dial anyway)
+        if (StartMode == "ask" && !asked)
+        {
+            asked = true;
+            var msg = "Connect to the office VPN now?" + (reason.Length > 0 ? "\n\n" + reason : "");
+            if (MessageBox.Show(msg, "Office VPN", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            { Connect(); return true; }
+        }
+        return false;   // "off", or the user said No
     }
 
     public static void Disconnect()
@@ -674,8 +698,9 @@ static class OfficeVpn
     public static void Start()
     {
         if (thread != null) return;
-        // “Connect when Windows starts” (Nova starts with Windows)
-        if (On && StartWithWindows) { Want = true; tries = 0; }
+        // “When Nova starts”: only dial at start in "connect" mode. "off" (default) and "ask" leave the VPN down until the
+        // user connects — so Nova never auto-connects at start unless the user chose that.
+        if (On && StartWithWindows && StartMode == "connect") { Want = true; tries = 0; }
         thread = new Thread(() => Guard.Run("office vpn", Loop)) { IsBackground = true, Name = "Nova office VPN" };
         thread.Start();
         try

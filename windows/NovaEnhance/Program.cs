@@ -174,19 +174,36 @@ class NovaContext : ApplicationContext
         // 🌐 Office VPN: its own icon beside the clock (🟢 connected · 🟡 connecting · 🔴 not connected); click = connect.
         var vpnTray = new NotifyIcon { Icon = OfficeVpn.IconFor(OfficeVpn.State.Off), Text = "Office VPN", Visible = OfficeVpn.On };
         var vm = new ContextMenuStrip { Font = Th.F(10) };
-        var vStatus = new ToolStripMenuItem("…") { Enabled = false };
+        // The top status line carries the ONE status light — green only when connected, yellow connecting, red not connected
+        // — and its text takes the same colour. It stays enabled so the light shows in full colour (a disabled item greys it).
+        var vStatus = new ToolStripMenuItem("…") { Enabled = true };
+        vStatus.Click += (_, _) => Screens.Vpn();
         vm.Items.Add(vStatus);
         vm.Items.Add(new ToolStripSeparator());
-        vm.Items.Add("🟢  Connect", null, (_, _) => OfficeVpn.Connect());
+        vm.Items.Add("Connect", null, (_, _) => OfficeVpn.Connect());              // no status dot here — the light lives on the top line only
         vm.Items.Add("■  Disconnect", null, (_, _) => OfficeVpn.Disconnect());
         vm.Items.Add("🔁  Reconnect automatically", null, (s2, _) => { OfficeVpn.Auto = !OfficeVpn.Auto; });
         vm.Items.Add(new ToolStripSeparator());
         vm.Items.Add("🌐  Nova VPN window…", null, (_, _) => Screens.Vpn());
         vm.Items.Add("📦  Transfers…", null, (_, _) => Screens.Transfers());
-        vm.Items.Add("🗂  Project sources (office folders)…", null, (_, _) => Screens.Sources());
+        vm.Items.Add("🗂  Project sources (office folders)…", null, (_, _) => { OfficeVpn.EnsureUpForServer("Nova needs the office folders."); Screens.Sources(); });
         vm.Items.Add("🛡  Open FortiClient", null, (_, _) => { if (OfficeVpn.Gui() is { } g) Shell.Open(g); });
         vm.Items.Add("⚙  VPN settings", null, (_, _) => Screens.Settings("🌐 Office VPN"));
-        vm.Opening += (_, _) => { vStatus.Text = OfficeVpn.Line; ((ToolStripMenuItem)vm.Items[4]).Checked = OfficeVpn.Auto; };
+        vm.Opening += (_, _) =>
+        {
+            vStatus.Text = OfficeVpn.Line;                                         // Lights.Menu turns its 🟢/🟡/🔴 prefix into the 3D light image
+            var up = OfficeVpn.Now is OfficeVpn.State.Up;
+            var wait = OfficeVpn.Now is OfficeVpn.State.Connecting;
+            var noServer = OfficeVpn.Now is OfficeVpn.State.UpNoServer;
+            vStatus.ForeColor = up ? Color.FromArgb(0x0F, 0x8A, 0x2A)              // green when connected
+                                   : wait ? Color.FromArgb(0xB0, 0x7A, 0x00)      // amber while connecting
+                                   : noServer ? Color.FromArgb(0xB0, 0x7A, 0x00)  // amber: connected but server not answering
+                                   : Color.FromArgb(0xC6, 0x28, 0x28);            // red when not connected
+            // Connect greys out when already up; Disconnect greys out when there is nothing to disconnect.
+            ((ToolStripMenuItem)vm.Items[2]).Enabled = !up;
+            ((ToolStripMenuItem)vm.Items[3]).Enabled = up || noServer || OfficeVpn.Now is OfficeVpn.State.Connecting;
+            ((ToolStripMenuItem)vm.Items[4]).Checked = OfficeVpn.Auto;
+        };
         vpnTray.ContextMenuStrip = vm;
         try { Lights.Menu(vm); } catch { }
         vpnTray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) { if (OfficeVpn.Now is OfficeVpn.State.Up or OfficeVpn.State.UpNoServer) vpnTray.ShowBalloonTip(4000, "Office VPN", OfficeVpn.Line, ToolTipIcon.Info); else OfficeVpn.Connect(); } };

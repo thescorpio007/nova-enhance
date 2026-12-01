@@ -1952,11 +1952,25 @@ partial class SettingsForm : NovaForm
 
     void VpnPage()
     {
-        Note("Nova keeps your office VPN up: its own icon beside the clock (🟢 connected · 🟡 connecting · 🔴 not connected), one click to connect, and a watchdog that reconnects by itself after a drop, sleep or a Wi-Fi change. " +
+        Note("Nova keeps your office VPN up: its own icon beside the clock, one click to connect, and a watchdog that reconnects by itself after a drop, sleep or a Wi-Fi change. " +
              "Nova drives FortiClient: with Fortinet's FortiClientTools command line when it is on this PC (silent and fastest — ask IT for “FortiClientTools, SSLVPNcmdline”), otherwise your free FortiClient window (Nova opens it and presses Connect). " +
              "When the VPN is up, Explorer and your O: N: S: drives work as usual.");
+        // The status light's colours, shown with the real 3D lights (style C), not emoji.
+        PictureBox Dot(Lights.Kind k) => new() { Image = Lights.Image(k, 16), Width = 18, Height = 18, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 2, 2, 0) };
+        Label Leg(string t) => new() { Text = t, AutoSize = true, ForeColor = Th.Muted, Font = Th.F(9.5f), Margin = new Padding(0, 4, 16, 0) };
+        var legend = page.Add(Th.Row(false));
+        legend.Controls.Add(Dot(Lights.Kind.Green));  legend.Controls.Add(Leg("connected"));
+        legend.Controls.Add(Dot(Lights.Kind.Yellow)); legend.Controls.Add(Leg("connecting"));
+        legend.Controls.Add(Dot(Lights.Kind.Red));    legend.Controls.Add(Leg("not connected"));
         page.Add(Th.Check("Use the Office VPN companion (shows the 🌐 icon beside the clock)", OfficeVpn.On, v => OfficeVpn.On = v));
         page.Add(Th.Check("🔁 Reconnect automatically after a drop, sleep or a Wi-Fi change", OfficeVpn.Auto, v => OfficeVpn.Auto = v));
+        page.Add(Th.Section("When Nova starts"));
+        Opt(new[]
+        {
+            ("connect", "Connect the office VPN at start"),
+            ("off", "Stay off — I'll connect from the 🌐 icon"),
+            ("ask", "Ask me before connecting (the first time a feature needs the office server)")
+        }, OfficeVpn.StartMode, v => OfficeVpn.StartMode = v);
         TextBox Field(string label, string value, int w = 320, bool pw = false)
         {
             var r = page.Add(Th.Row(false));
