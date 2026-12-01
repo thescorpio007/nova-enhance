@@ -88,6 +88,7 @@ partial class SettingsForm : NovaForm
         {
             if (liveIndex != null && !liveIndex.IsDisposed) liveIndex.Text = MailIndex.Status;
             if (liveUpdate != null && !liveUpdate.IsDisposed) liveUpdate.Text = UpdateText();
+            if (liveActions.Count > 0) foreach (var a in liveActions.ToArray()) { try { a(); } catch { } }   // live progress bars / lights on the current page
             if (syncNote != null && !syncNote.IsDisposed && MailIndex.LastSync.Length > 0 && !MailIndex.Status.StartsWith("↻")) syncNote.Text = "Last check with Outlook: " + MailIndex.LastSync;
         };
         live.Start();
@@ -109,6 +110,7 @@ partial class SettingsForm : NovaForm
     void Draw(string section)
     {
         host.SuspendLayout();
+        liveActions.Clear();   // the old page's live updaters go with it; the new page registers its own
         page?.Dispose();
         page = new Stack { Padding = new Padding(24, 14, 24, 12) };
         host.Controls.Add(page);
@@ -1965,6 +1967,9 @@ partial class SettingsForm : NovaForm
         legend.Controls.Add(Dot(Lights.Kind.Red));    legend.Controls.Add(Leg("not connected"));
         page.Add(Th.Check("Use the Office VPN companion (shows the 🌐 icon beside the clock)", OfficeVpn.On, v => OfficeVpn.On = v));
         page.Add(Th.Check("🔁 Reconnect automatically after a drop, sleep or a Wi-Fi change", OfficeVpn.Auto, v => OfficeVpn.Auto = v));
+        page.Add(Th.Section("🔒 Connection stability (per network)"));
+        page.Add(Th.Check("⚡ Use DTLS (UDP) for a faster tunnel — leave OFF for the most reliable connection (TLS only)", OfficeVpn.Dtls, v => { OfficeVpn.Dtls = v; if (OfficeVpn.On && OfficeVpn.Want) OfficeVpn.Connect(); }));
+        Note("Default is OFF (TLS only) — the most compatible. Many office / hotel / mobile networks block or throttle UDP, which makes the VPN keep dropping with “DTLS handshake failed: Resource temporarily unavailable”. Turn it on only if your network allows UDP well; if the VPN starts dropping, turn it back off. Saved per user and in your backup.", Th.Muted);
         page.Add(Th.Section("When Nova starts"));
         Opt(new[]
         {

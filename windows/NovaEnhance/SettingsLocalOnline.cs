@@ -10,6 +10,7 @@ partial class SettingsForm
 {
     const string LoSection = "🗂 Local & Online";
     readonly HashSet<string> loSel = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<Action> liveActions = new();   // the live timer calls these ~every 2 s to move the bars / lights in place
 
     static bool IsOnline(ProjectSource s) => s != null && Projects.ReadAll.IsNetwork(s.Path);
 
@@ -21,6 +22,7 @@ partial class SettingsForm
         tb.Controls.Add(Th.B("＋ New project…", NewProjectFolder, true));
         tb.Controls.Add(Th.B("📁 Add local folder…", () => AddSource(false, null)));
         tb.Controls.Add(Th.B("🏢 Add online folder…", () => AddSource(true, null)));
+        tb.Controls.Add(Th.B("📖 Read inside now", () => { Projects.Indexer.Refresh(); Draw(LoSection); }));
         tb.Controls.Add(Th.B("↻ Re-check", () => { Projects.Indexer.Refresh(); Draw(LoSection); }));
 
         if (loSel.Count > 0)
@@ -56,6 +58,8 @@ partial class SettingsForm
 
     static bool SafeExists(string p) { try { return Directory.Exists(p); } catch { return false; } }
 
+    static readonly Color ErrPink = Color.FromArgb(0xFF, 0x8E, 0x8E);
+
     void SourceRow(string code, ProjectSource s, bool online)
     {
         var r = page.Add(Th.Row(false));
@@ -63,39 +67,63 @@ partial class SettingsForm
         cb.Margin = new Padding(0, 4, 2, 0);
         r.Controls.Add(cb);
 
-        Projects.Status.TryGetValue(s.Path, out var st);
-        bool listed = st != null && st.Phase == "listed";
-        bool listing = st != null && st.Phase == "listing";
-        int namesPct = listed ? 100 : listing ? (st.Expected > 0 ? Math.Clamp(st.Files * 100 / st.Expected, 1, 99) : 50) : 0;
-        int readPct = (st != null && st.Files > 0) ? Math.Clamp(st.Read * 100 / st.Files, 0, 100) : 0;
-        bool reading = listed && readPct > 0 && readPct < 100;
-        bool reachable = listed || listing || (!online && SafeExists(s.Path));
-        // 🟢 reachable / under review (🟡 while actively listing or reading now) · 🔴 not reachable / errored
-        var kind = !reachable ? Lights.Kind.Red : (listing || reading) ? Lights.Kind.Yellow : Lights.Kind.Green;
-        r.Controls.Add(new PictureBox { Image = Lights.Image(kind, 13), Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 3, 2, 0) });
-
+        var lamp = new PictureBox { Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 3, 2, 0) };
+        r.Controls.Add(lamp);
         r.Controls.Add(Th.L(online ? "🏢 Online" : "💻 Local", 10, online ? Th.AccentText : Th.Text, true));
         r.Controls.Add(Th.L(s.Path, 9.5f, Th.Text));
         r.Controls.Add(Th.L("· " + s.Kind + " ·", 9.5f, Th.Muted));
-        // 📇 blue = file-name listing · 📖 green = read inside — like the main indexing window, per source
-        r.Controls.Add(Bar("📇", NamesBlue, namesPct, reachable));
-        r.Controls.Add(Bar("📖", ReadGreen, s.Depth == "text" ? readPct : -1, reachable));
+        var (nHost, nFill, nFig) = MakeBar("📇");   // blue = Names (listing)
+        var (rHost, rFill, rFig) = MakeBar("📖");   // green = Read inside
+        r.Controls.Add(nHost); r.Controls.Add(rHost);
         r.Controls.Add(Th.B("✎", () => EditSource(code, s)));
         r.Controls.Add(Th.B("🗑", () => RemoveOne(s.Path)));
+
+        // one updater, run now and again on the live timer — moves the bars and the light in place, no full redraw
+        void Update()
+        {
+            if (lamp.IsDisposed) return;
+            Projects.Status.TryGetValue(s.Path, out var st);
+            bool listed = st != null && st.Phase == "listed";
+            bool listing = st != null && st.Phase == "listing";
+            int namesPct = listed ? 100 : listing ? (st.Expected > 0 ? Math.Clamp(st.Files * 100 / st.Expected, 1, 99) : 50) : 0;
+            int readPct = (st != null && st.Files > 0) ? Math.Clamp(st.Read * 100 / st.Files, 0, 100) : 0;
+            bool reading = listed && readPct > 0 && readPct < 100;
+            bool reachable = listed || listing || (!online && SafeExists(s.Path));
+            var kind = !reachable ? Lights.Kind.Red : (listing || reading) ? Lights.Kind.Yellow : Lights.Kind.Green;
+            var img = Lights.Image(kind, 13);
+            if (!ReferenceEquals(lamp.Image, img)) lamp.Image = img;
+            SetBar(nFill, nFig, namesPct, reachable, NamesBlue);
+            SetBar(rFill, rFig, s.Depth == "text" ? readPct : -1, reachable, ReadGreen);
+        }
+        Update();
+        liveActions.Add(Update);
     }
 
-    /// <summary>A small progress pill: icon + a colored bar + a short figure. pct &lt; 0 = "names only" (reading off); shown as "–".</summary>
-    static Control Bar(string icon, Color col, int pct, bool reachable)
+    /// <summary>A small progress pill — icon + a coloured track (empty) + a figure label — returned so the live timer can move it.</summary>
+    static (Control Host, Panel Fill, Label Fig) MakeBar(string icon)
     {
         var host = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = Color.Transparent, Margin = new Padding(8, 0, 0, 0) };
         host.Controls.Add(Th.L(icon, 9.5f));
         var track = new Panel { Width = 72, Height = 7, BackColor = Color.FromArgb(0x26, 0x2D, 0x39), Margin = new Padding(3, 6, 3, 0) };
-        int w = !reachable || pct < 0 ? 0 : Math.Clamp(72 * pct / 100, 0, 72);
-        if (w > 0) track.Controls.Add(new Panel { Width = w, Height = 7, BackColor = col, Dock = DockStyle.Left });
+        var fill = new Panel { Width = 0, Height = 7, Dock = DockStyle.Left };
+        track.Controls.Add(fill);
         host.Controls.Add(track);
-        string fig = !reachable ? "⚠" : pct < 0 ? "names" : pct >= 100 ? "✓" : pct <= 0 ? "⏳" : pct + "%";
-        host.Controls.Add(Th.L(fig, 9f, !reachable ? Color.FromArgb(0xFF, 0x8E, 0x8E) : Th.Muted));
-        return host;
+        var fig = Th.L("", 9f, Th.Muted);
+        host.Controls.Add(fig);
+        return (host, fill, fig);
+    }
+
+    /// <summary>Set a bar's fill width + figure. pct &lt; 0 = "names only" (reading off). Safe to call every tick.</summary>
+    static void SetBar(Panel fill, Label fig, int pct, bool reachable, Color col)
+    {
+        if (fill.IsDisposed) return;
+        int w = !reachable || pct < 0 ? 0 : Math.Clamp(72 * pct / 100, 0, 72);
+        if (fill.Width != w) fill.Width = w;
+        if (fill.BackColor != col) fill.BackColor = col;
+        var text = !reachable ? "⚠" : pct < 0 ? "names" : pct >= 100 ? "✓" : pct <= 0 ? "⏳" : pct + "%";
+        if (fig.Text != text) fig.Text = text;
+        var fc = !reachable ? ErrPink : Th.Muted;
+        if (fig.ForeColor != fc) fig.ForeColor = fc;
     }
 
     void EmptyRow(string code, bool online)

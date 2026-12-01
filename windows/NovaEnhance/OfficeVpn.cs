@@ -89,7 +89,9 @@ static class OfficeVpn
     public static string LogLevel { get => Store.Str("win_vpn_loglevel", "normal"); set => Store.Set("win_vpn_loglevel", value); }
     public static int ReconnectTimeout { get => Math.Clamp(Store.Int("win_vpn_rto", 300), 10, 3600); set => Store.SetInt("win_vpn_rto", value); }
     /// <summary>Try the fast UDP channel (DTLS); OpenConnect falls back to SSL by itself when the firewall does not offer it.</summary>
-    public static bool Dtls { get => Store.Bool("win_vpn_dtls", true); set => Store.SetBool("win_vpn_dtls", value); }
+    // Default OFF = TLS-only tunnel (the most compatible): many networks block/throttle UDP, which makes DTLS keep dropping
+    // with "DTLS handshake failed". Each user can turn it on for their own network in Settings 2.3.
+    public static bool Dtls { get => Store.Bool("win_vpn_dtls", false); set => Store.SetBool("win_vpn_dtls", value); }
     public static int DtlsWait { get => Math.Clamp(Store.Int("win_vpn_dtlswait", 25), 5, 120); set => Store.SetInt("win_vpn_dtlswait", value); }
     public static string Proxy { get => Store.Str("win_vpn_proxy", ""); set => Store.Set("win_vpn_proxy", value); }
     public static bool StartWithWindows { get => Store.Bool("win_vpn_boot", true); set => Store.SetBool("win_vpn_boot", value); }
