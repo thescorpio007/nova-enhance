@@ -271,6 +271,18 @@ static class Ocr
         return res;
     }
 
+    /// <summary>Page count via the Windows PDF engine — a SECOND engine, for PDFs that PdfPig can't open (corrupt/odd files). 0 if unreadable.</summary>
+    public static int PageCount(string path)
+    {
+        try
+        {
+            var file = Windows.Storage.StorageFile.GetFileFromPathAsync(LongPath.Usable(path)).AsTask().Result;
+            var doc = Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file).AsTask().Result;
+            return (int)doc.PageCount;
+        }
+        catch (Exception e) { Log.Warn("pdf", "page count: " + e.Message); return 0; }
+    }
+
     /// <summary>A page or image as a picture for Gemini vision (PNG/JPEG, at most ~3000 px wide).</summary>
     public static (byte[] Data, string Mime) Picture(string path, int page)
     {

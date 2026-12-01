@@ -311,8 +311,9 @@ static class OfficeVpn
             if (droppedAt > DateTime.MinValue) LastBackSeconds = (int)(DateTime.Now - droppedAt).TotalSeconds;
             if (droppedAt > DateTime.MinValue) Program.Balloon("🟢 Office VPN", "Reconnected" + took + " — your office folders are back.");
             droppedAt = DateTime.MinValue; tries = 0;
-            // the office folders are reachable again: Nova refreshes their lists and the ⚡ offline copies
-            try { Projects.Indexer.Refresh(); ProjectSources.Offline.Wake(); } catch { }
+            // the office folders are reachable again: forget the stale drive-letter→UNC map (so the live share is re-read),
+            // then quickly re-check each server folder's reachability and refresh their lists and the ⚡ offline copies.
+            try { ServerPath.Forget(); Projects.Indexer.Refresh(); ProjectSources.Offline.Wake(); } catch { }
         }
         if (s is State.Down && was is State.Up or State.UpNoServer && Want)
         {

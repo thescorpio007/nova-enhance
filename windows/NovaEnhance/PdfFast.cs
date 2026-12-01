@@ -39,8 +39,9 @@ static class PdfFast
         var stamp = File.GetLastWriteTimeUtc(path);
         lock (infos) if (infos.TryGetValue(path, out var known) && known.Stamp == stamp) return known;
         var info = new Info { Stamp = stamp };
-        using (var doc = UglyToad.PdfPig.PdfDocument.Open(LongPath.Usable(path)))
+        try
         {
+            using var doc = UglyToad.PdfPig.PdfDocument.Open(LongPath.Usable(path));
             info.Pages = doc.NumberOfPages;
             try
             {
@@ -57,6 +58,17 @@ static class PdfFast
                 if (t.Trim().Length < 20) info.Scanned.Add(i);
                 else info.Text.Add(new Seg($"page {i}", t, $"page:{i}"));
             }
+        }
+        catch (Exception e)
+        {
+            // PdfPig couldn't read this PDF (corrupt or odd — e.g. "Index was out of range"). Instead of failing the whole
+            // question, fall back to the Windows PDF engine and treat every page as a scan, so OCR still answers it.
+            Log.Warn("pdf", $"{Path.GetFileName(path)}: text layer unreadable ({e.Message}) — reading it by OCR instead");
+            info.Text.Clear(); info.Marks.Clear(); info.Scanned.Clear();
+            int n = Ocr.PageCount(path);
+            info.Pages = n;
+            for (int i = 1; i <= n && i <= 3000; i++) info.Scanned.Add(i);
+            say?.Invoke(n > 0 ? $"📄 {n} page(s) · reading by OCR (this PDF has no readable text layer)" : "⚠ this PDF could not be read");
         }
         info.Marks = info.Marks.OrderBy(m => m.Page).ToList();
         lock (infos) infos[path] = info;

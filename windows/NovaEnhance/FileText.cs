@@ -455,15 +455,26 @@ static class FileText
         int pages = 0;
         if (FileKinds.On("D"))
         {
-            using var doc = UglyToad.PdfPig.PdfDocument.Open(path);
-            pages = doc.NumberOfPages;
-            for (int i = 1; i <= pages && i <= 3000; i++)
+            try
             {
-                string t;
-                try { t = PageText(doc.GetPage(i)); } catch { t = ""; }
-                if (i % 25 == 0) PageProgress?.Invoke(i, pages);
-                if (t.Trim().Length < 20) noText.Add(i);
-                else res.Add(new Seg($"page {i}", Clean(t), $"page:{i}"));
+                using var doc = UglyToad.PdfPig.PdfDocument.Open(path);
+                pages = doc.NumberOfPages;
+                for (int i = 1; i <= pages && i <= 3000; i++)
+                {
+                    string t;
+                    try { t = PageText(doc.GetPage(i)); } catch { t = ""; }
+                    if (i % 25 == 0) PageProgress?.Invoke(i, pages);
+                    if (t.Trim().Length < 20) noText.Add(i);
+                    else res.Add(new Seg($"page {i}", Clean(t), $"page:{i}"));
+                }
+            }
+            catch (Exception e)
+            {
+                // PdfPig couldn't open this PDF (corrupt/odd): fall back to the Windows engine + OCR instead of failing the read.
+                Log.Warn("pdf", $"{Path.GetFileName(path)}: text layer unreadable ({e.Message}) — reading it by OCR instead");
+                res.Clear();
+                pages = Ocr.PageCount(path);
+                noText = Enumerable.Range(1, Math.Min(pages, 3000)).ToList();
             }
         }
         if (FileKinds.On("E") && (!FileKinds.On("D") || noText.Count > 0))

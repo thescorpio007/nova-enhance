@@ -110,7 +110,10 @@ static class PdfCompanion
             if (window != IntPtr.Zero && IsViewer(process, title))
             {
                 name = NameFromTitle(process, title);
-                path = FindPath(name);
+                // 1 · exact: read the path straight from the viewer's open file handle (works for \\192.168.1.16\… too, no dialog)
+                path = OpenDoc.PdfInProcess(OpenDoc.Pid(window), name);
+                // 2 · fallback: Windows Recent + the folder index (by name)
+                if (path == null) path = FindPath(name);
             }
             if (path == null)
             {

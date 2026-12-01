@@ -42,7 +42,14 @@ static class FileCheck
     public static bool Exists(string p)
     {
         if (string.IsNullOrEmpty(p)) return false;
-        try { return File.Exists(p) || (IsLocal(p) && File.Exists(Exact(p))); } catch { return false; }
+        try
+        {
+            if (File.Exists(p) || (IsLocal(p) && File.Exists(Exact(p)))) return true;
+            // Office drive letter (S:/O:/N:) dropped after a VPN reconnect? Try the same file by its real UNC path.
+            var u = ServerPath.ToUnc(p);
+            return u != p && (File.Exists(u) || File.Exists(Exact(u)));
+        }
+        catch { return false; }
     }
 
     /// <summary>The \\?\ form: Windows keeps every character of every folder name.</summary>
@@ -73,6 +80,9 @@ static class FileCheck
                 note = odd != null ? $"⚠ The folder “{odd.Trim()}” has a space or a dot at the end of its name — Windows apps can't open files inside it. Rename it (remove the space) to fix it for good." : "";
                 return path;
             }
+            // Office drive letter (S:/O:/N:) dropped after a VPN reconnect? The same file by its real UNC path still works.
+            var unc = ServerPath.ToUnc(path);
+            if (unc != path && (File.Exists(unc) || Directory.Exists(unc) || File.Exists(Exact(unc)))) return unc;
             if (movedFiles.TryGetValue(path, out var mf) && File.Exists(mf)) return mf;
             lock (movedFolders)
                 foreach (var (o, n) in movedFolders)
