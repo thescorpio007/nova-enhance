@@ -50,6 +50,7 @@ static class Features
         new("4.4", "📋 Submittal log", "📋 Submittal log", "submittal|wir|mir|mar|rfi|log"),
         new("4.5", "📄 Nova for this PDF", "📄 Nova for this PDF", "pdf|this pdf|scan|ocr this pdf"),
         new("4.6", "📁 Search inside a folder", "", "search inside a folder|folder search"),
+        new("4.7", "🗂 Local & Online", "🗂 Local & Online", "local online|master server|per project|link folder|add source|remove source|online folder"),
         new("5.1", "✦ Enhancement", "Enhancement", "enhance|enhancement|mode|rewrite"),
         new("5.2", "🔤 Spelling & grammar", "Spelling & grammar", "spelling|grammar|spell"),
         new("5.3", "🪟 AI window", "AI window", "ai window"),

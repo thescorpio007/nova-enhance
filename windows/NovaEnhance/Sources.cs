@@ -20,7 +20,11 @@ class ProjectSource
 /// </summary>
 static class ProjectSources
 {
-    public static readonly string[] Kinds = { "Contract", "Specifications", "Drawings", "Submittals", "Correspondence", "Minutes", "BOQ / Cost", "Other" };
+    // "Everything" = a source that holds ALL disciplines mixed (e.g. the online master server); Nova auto-sorts every folder
+    // and file into its real kind by folder name → file-name code → (when still unsure) the text inside / party stamps.
+    public static readonly string[] Kinds = { "Contract", "Specifications", "Drawings", "Submittals", "Correspondence", "Minutes", "BOQ / Cost", "Everything", "Other" };
+
+    public const string Everything = "Everything";
 
     /// <summary>Contractual weight: the contract first, then specifications, approved drawings, submittals, letters, minutes.</summary>
     public static int Rank(string kind) => kind switch
@@ -41,6 +45,31 @@ static class ProjectSources
         return "Other";
     }
 
+    /// <summary>
+    /// 🧭 Auto-sort one file inside an "Everything" source into its real kind, cheap → deep:
+    /// 1) folder names along the path (deepest, most specific first), 2) the file-name code (…-MAR-…, -SHD-, -IFC-, -SP-…).
+    /// The deeper "read the text / party stamps" confirmation is done by the contract-area / party-stamp pass when the file is read.
+    /// </summary>
+    public static string ClassifyFile(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return "Other";
+        // 1 · folder names, deepest first (the sub-folder closest to the file is the most specific)
+        var segs = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = segs.Length - 2; i >= 0; i--)   // skip the file name itself (last segment)
+        {
+            var k = GuessKind(segs[i]);
+            if (k != "Other") return k;
+        }
+        // 2 · the file-name code
+        var byName = GuessKind(System.IO.Path.GetFileNameWithoutExtension(path));
+        if (byName != "Other") return byName;
+        return "Other";
+    }
+
+    /// <summary>The effective kind of a file: its source's kind, or — for an "Everything" source — the auto-sorted kind.</summary>
+    public static string EffectiveKind(ProjectSource s, string filePath)
+        => s != null && s.Kind == Everything ? ClassifyFile(filePath) : (s?.Kind ?? "Other");
+
     public static IEnumerable<(Project P, ProjectSource S)> All() => Projects.All().SelectMany(p => (p.Sources ?? new()).Select(s => (p, s)));
 
     static string Norm(string p) => (p ?? "").TrimEnd('\\') + "\\";
@@ -55,7 +84,7 @@ static class ProjectSources
     }
 
     /// <summary>“SLV · Contract” for a passage label, or "" when the file is not in a named source.</summary>
-    public static string Tag(string path) => Of(path) is { } x ? $"{x.S.Name} · {x.S.Kind}" : "";
+    public static string Tag(string path) => Of(path) is { } x ? $"{x.S.Name} · {EffectiveKind(x.S, path)}" : "";
 
     /// <summary>Adds or updates a source; its folder joins the project's indexed folders.</summary>
     public static void Save(string projectCode, ProjectSource s)
