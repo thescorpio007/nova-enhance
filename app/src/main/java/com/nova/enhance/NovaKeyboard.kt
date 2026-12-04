@@ -69,6 +69,10 @@ class NovaKeyboard : InputMethodService() {
         head.addView(pill("👤 $prof") {}, Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(c, 28), end = Ui.dp(c, 6)))
         aiPill = pill("") { nextAi() }
         head.addView(aiPill, Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(c, 28), end = Ui.dp(c, 6)))
+        head.addView(pill("💳") { openVault() }.apply {
+            textSize = 15f; setTextColor(0xFFE7E2FF.toInt())
+            background = Ui.round(0xFF3A3170.toInt(), Ui.dp(c, 14).toFloat(), Ui.dp(c, 1), 0xFF4A3F86.toInt())
+        }, LinearLayout.LayoutParams(Ui.dp(c, 36), Ui.dp(c, 28)).apply { marginEnd = Ui.dp(c, 6) })
         head.addView(pill("⚙") { openSettings() }.apply {
             setTextColor(Color.WHITE); textSize = 15f
             background = Ui.round(Ui.ACCENT, Ui.dp(c, 14).toFloat())
@@ -196,6 +200,16 @@ class NovaKeyboard : InputMethodService() {
             pending = null; if (::preview.isInitialized) preview.visibility = View.GONE
             drawAi(); drawModes()
         }
+        // 💳 Vault just handed back a value to type into the field we returned to.
+        Vault.pending?.let { v ->
+            Vault.pending = null
+            if (v.isNotEmpty()) main.post { currentInputConnection?.commitText(v, 1) }
+        }
+    }
+
+    private fun openVault() {
+        startActivity(android.content.Intent(this, VaultActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
