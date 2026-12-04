@@ -39,10 +39,18 @@ class VaultActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Never let card data appear in screenshots, recents thumbnails, or screen recordings.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        Vault.pending = null
-        unlock()
+        try {
+            // Dark window so there's no white flash behind the unlock sheet.
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ui.BG))
+            // Never let card data appear in screenshots, recents thumbnails, or screen recordings.
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            Vault.pending = null
+            unlock()
+        } catch (e: Throwable) {
+            ErrorLog.add(this, "vault/open", message = e.javaClass.simpleName + ": " + (e.message ?: ""))
+            Toast.makeText(this, "Couldn't open the vault: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            finish()
+        }
     }
 
     // ---------------------------------------------------------------- unlock (fingerprint + PIN fallback)
@@ -99,11 +107,17 @@ class VaultActivity : Activity() {
     // ---------------------------------------------------------------- vault UI
 
     private fun showVault() {
-        val scroll = ScrollView(this).apply { setBackgroundColor(Ui.BG) }
-        root = Ui.col(this, 16)
-        scroll.addView(root)
-        setContentView(scroll)
-        render()
+        try {
+            val scroll = ScrollView(this).apply { setBackgroundColor(Ui.BG) }
+            root = Ui.col(this, 16)
+            scroll.addView(root)
+            setContentView(scroll)
+            render()
+        } catch (e: Throwable) {
+            ErrorLog.add(this, "vault/show", message = e.javaClass.simpleName + ": " + (e.message ?: ""))
+            Toast.makeText(this, "Vault error: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            finish()
+        }
     }
 
     private fun render() {

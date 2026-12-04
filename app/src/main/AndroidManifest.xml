@@ -142,10 +142,10 @@
             </intent-filter>
         </activity>
         <activity android:name=".ServerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <!-- 💳 Nova Vault: keyboard-only card store. Not exported, not in recents, no backup (data in noBackupFilesDir). -->
+        <!-- 💳 Nova Vault: card store. Not exported, not in recents, no backup (data in noBackupFilesDir).
+             NOTE: no translucent theme + no fixed orientation together — that combo crashes on Android 11/12. -->
         <activity android:name=".VaultActivity" android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true" android:screenOrientation="portrait"
+            android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize" />
         <!-- 🖧 Nova's own office VPN (Fortinet SSL VPN) — for Nova only -->
         <service android:name=".FortiVpn" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">

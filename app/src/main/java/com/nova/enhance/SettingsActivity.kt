@@ -87,6 +87,7 @@ class SettingsActivity : BaseActivity() {
         row("✂", "Capture", "Nova keyboard, Share menu, text selection, bubble, tile", S_CAPTURE)
         row("✦", "Enhancement", "About me, default route, speaking language, custom instruction, 🎯 guided mode (${if (store.guided) Guided.minLabel(store.guidedMin) else "off"})", S_ENHANCE)
         row("✍", "Correction", "Same brain as your PC · underlines in any app · keyboard panel", S_CORRECT)
+        cardsRow()
         val pcCard = Ui.row(c).apply {
             background = Ui.round(Ui.CARD, Ui.dp(c, 16).toFloat())
             setPadding(Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14))
@@ -120,6 +121,31 @@ class SettingsActivity : BaseActivity() {
         val t = Ui.col(c)
         t.addView(Ui.text(c, title, 16f, Ui.TEXT, true))
         t.addView(Ui.text(c, sub, 13f, Ui.MUTED))
+        card.addView(t, Ui.lp(0, weight = 1f))
+        card.addView(Ui.text(c, "›", 22f, Ui.MUTED))
+        root.addView(card, Ui.lp(top = Ui.dp(c, 10)))
+    }
+
+    // ==================================================================== 💳 cards (vault)
+
+    private fun cardsRow() {
+        val c = this
+        val n = try { Vault.count(c) } catch (_: Exception) { 0 }
+        val card = Ui.row(c).apply {
+            background = Ui.round(Ui.CARD, Ui.dp(c, 16).toFloat())
+            setPadding(Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14))
+            setOnClickListener {
+                startActivity(Intent(c, VaultActivity::class.java))
+            }
+        }
+        card.addView(Ui.text(c, "💳", 18f, Ui.ACCENT, true).apply {
+            gravity = Gravity.CENTER
+            background = Ui.round(0xFF221E40.toInt(), Ui.dp(c, 12).toFloat())
+        }, LinearLayout.LayoutParams(Ui.dp(c, 42), Ui.dp(c, 42)).apply { marginEnd = Ui.dp(c, 14) })
+        val t = Ui.col(c)
+        t.addView(Ui.text(c, "Cards (vault)", 16f, Ui.TEXT, true))
+        t.addView(Ui.text(c, if (n == 0) "Add a card · fingerprint / PIN · keyboard 💳 key · never backed up"
+                           else "$n card(s) · fingerprint / PIN · keyboard 💳 key · never backed up", 13f, Ui.MUTED))
         card.addView(t, Ui.lp(0, weight = 1f))
         card.addView(Ui.text(c, "›", 22f, Ui.MUTED))
         root.addView(card, Ui.lp(top = Ui.dp(c, 10)))
