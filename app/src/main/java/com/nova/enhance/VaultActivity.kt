@@ -2,9 +2,13 @@ package com.nova.enhance
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.PersistableBundle
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
@@ -14,7 +18,6 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -39,9 +42,14 @@ class VaultActivity : Activity() {
 
     private val REQ_CRED = 7701
     private lateinit var root: LinearLayout
+    private var fromSettings = false
+    private val revealed = HashSet<String>()           // "cardId|SLOT" revealed this session
+    private var afterAuth: (() -> Unit)? = null         // for the keyguard (< API 28) result path
+    private var onAuthFail: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        fromSettings = intent.getBooleanExtra("from_settings", false)
         try {
             // Dark window so there's no white flash behind the unlock sheet.
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Ui.BG))
@@ -59,51 +67,45 @@ class VaultActivity : Activity() {
     // ---------------------------------------------------------------- unlock (fingerprint + PIN fallback)
 
     private fun unlock() {
+        authenticate("Unlock Nova Vault", "Fingerprint or device PIN to open your cards",
+            onOk = { showVault() }, onFail = { finish() })
+    }
+
+    /** Fingerprint, with the device PIN / pattern as fallback. Reusable for the initial unlock and for per-detail reveals. */
+    @Suppress("DEPRECATION")
+    private fun authenticate(title: String, desc: String, onOk: () -> Unit, onFail: () -> Unit = {}) {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!km.isDeviceSecure) {
             Toast.makeText(this, "Set a screen lock (PIN / fingerprint) first — the vault needs it to protect your cards.", Toast.LENGTH_LONG).show()
-            finish(); return
+            onFail(); return
         }
-        if (Build.VERSION.SDK_INT >= 28) biometricUnlock() else keyguardUnlock(km)
-    }
-
-    @Suppress("DEPRECATION")
-    private fun biometricUnlock() {
-        val b = BiometricPrompt.Builder(this)
-            .setTitle("Unlock Nova Vault")
-            .setDescription("Fingerprint or device PIN to open your cards")
-        // Allowed authenticators: fingerprint + device credential (PIN/pattern/password).
-        if (Build.VERSION.SDK_INT >= 30) {
-            b.setAllowedAuthenticators(
-                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
+        if (Build.VERSION.SDK_INT >= 28) {
+            val b = BiometricPrompt.Builder(this).setTitle(title).setDescription(desc)
+            if (Build.VERSION.SDK_INT >= 30) {
+                b.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                b.setDeviceCredentialAllowed(true)
+            }
+            b.build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { runOnUiThread { onOk() } }
+                override fun onAuthenticationError(code: Int, errString: CharSequence?) { runOnUiThread { onFail() } }
+            })
         } else {
-            // API 28–29: let the PIN be used if no fingerprint. (No negative button allowed alongside this.)
-            b.setDeviceCredentialAllowed(true)
+            afterAuth = onOk; onAuthFail = onFail
+            val i = km.createConfirmDeviceCredentialIntent(title, desc)
+            if (i != null) startActivityForResult(i, REQ_CRED) else onFail()
         }
-        val prompt = b.build()
-        prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                runOnUiThread { showVault() }
-            }
-            override fun onAuthenticationError(code: Int, errString: CharSequence?) {
-                runOnUiThread { finish() }
-            }
-        })
-    }
-
-    @Suppress("DEPRECATION")
-    private fun keyguardUnlock(km: KeyguardManager) {
-        val i = km.createConfirmDeviceCredentialIntent("Unlock Nova Vault", "Enter your PIN / pattern to open your cards")
-        if (i != null) startActivityForResult(i, REQ_CRED) else finish()
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_CRED) {
-            if (resultCode == Activity.RESULT_OK) showVault() else finish()
+            val ok = afterAuth; val fail = onAuthFail; afterAuth = null; onAuthFail = null
+            if (resultCode == Activity.RESULT_OK) ok?.invoke() else fail?.invoke()
         }
     }
 
@@ -166,6 +168,28 @@ class VaultActivity : Activity() {
         if (enabled) {
             root.addView(Ui.text(this, "⚡ One-tap autofill is ON — Nova offers your cards on card fields in any app or page.",
                 11.5f, 0xFF8FE6A6.toInt()).apply { setLineSpacing(0f, 1.3f) }, Ui.lp(top = Ui.dp(this, 12)))
+            // Request 2: hand autofill back to Android / Google in one tap.
+            val restore = TextView(this).apply {
+                text = "↩ Switch back to Android / Google autofill"
+                textSize = 12f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER
+                setPadding(Ui.dp(context, 14), Ui.dp(context, 10), Ui.dp(context, 14), Ui.dp(context, 10))
+                background = Ui.round(Ui.CARD2, Ui.dp(context, 11).toFloat(), Ui.dp(context, 1), 0xFF3A4150.toInt())
+                setOnClickListener {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 28) am.disableAutofillServices()
+                        Toast.makeText(context, "Nova removed as autofill. Opening settings so you can pick Google / the system.", Toast.LENGTH_LONG).show()
+                        try {
+                            val i = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE); i.data = Uri.parse("package:$packageName"); startActivity(i)
+                        } catch (_: Exception) {
+                            try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
+                        }
+                        render()
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Open Settings ▸ Passwords & autofill ▸ Autofill service to switch.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            root.addView(restore, Ui.lp(top = Ui.dp(this, 8)))
             return
         }
         val b = TextView(this).apply {
@@ -197,28 +221,87 @@ class VaultActivity : Activity() {
         top.addView(Ui.text(this, card.label.ifBlank { "Card" }, 13f, 0xFFCFC7FF.toInt(), true), Ui.lp(0, weight = 1f))
         top.addView(Ui.text(this, card.brand, 12f, 0xFFCFC7FF.toInt(), true))
         box.addView(top)
-        box.addView(Ui.text(this, card.masked, 16f, Color.WHITE, true), Ui.lp(top = Ui.dp(this, 8)))
-        val meta = (if (card.name.isNotBlank()) card.name else "") + (if (card.expiry.isNotBlank()) "  ·  " + card.expiry else "")
-        if (meta.isNotBlank()) box.addView(Ui.text(this, meta, 11.5f, 0xFFB9B2E6.toInt()), Ui.lp(top = Ui.dp(this, 5)))
 
-        val r1 = Ui.row(this)
-        r1.addView(fillBtn("Fill number", card.number, true), fillLp(true))
-        r1.addView(fillBtn("📅 Expiry", card.expiry, false), fillLp(true))
-        box.addView(r1, Ui.lp(top = Ui.dp(this, 10)))
-        val r2 = Ui.row(this)
-        r2.addView(fillBtn("🔒 CVV", card.cvv, false), fillLp(true))
-        r2.addView(fillBtn("👤 Name", card.name, false), fillLp(true))
-        r2.addView(fillBtn("🗑", "", false, danger = true) {
-            Vault.remove(this, card.id); render()
-        }, fillLp(false))
-        box.addView(r2, Ui.lp(top = Ui.dp(this, 8)))
+        // One row per detail: label · value (masked until unlocked) · 📋 view&copy (fingerprint) · ⌨ fill-into-field
+        box.addView(detailRow(card, "Number", CardFields.Slot.NUMBER, card.number, true))
+        if (card.expiry.isNotBlank()) box.addView(detailRow(card, "Expiry", CardFields.Slot.EXP, card.expiry, true))
+        if (card.cvv.isNotBlank())    box.addView(detailRow(card, "CVV",    CardFields.Slot.CVV, card.cvv, true))
+        if (card.name.isNotBlank())   box.addView(detailRow(card, "Name",   CardFields.Slot.NAME, card.name, false))
 
+        val del = TextView(this).apply {
+            text = "🗑 Remove card"; gravity = Gravity.CENTER; textSize = 12f
+            setTextColor(0xFFFF8E8E.toInt())
+            background = Ui.round(0xFF3A2020.toInt(), Ui.dp(context, 11).toFloat())
+            setPadding(0, Ui.dp(context, 9), 0, Ui.dp(context, 9))
+            setOnClickListener { Vault.remove(this@VaultActivity, card.id); render() }
+        }
+        box.addView(del, Ui.lp(top = Ui.dp(this, 10)))
         root.addView(box, Ui.lp(top = Ui.dp(this, 12)))
     }
 
-    private fun fillLp(grow: Boolean) =
-        LinearLayout.LayoutParams(if (grow) 0 else Ui.dp(this, 46), Ui.dp(this, 40), if (grow) 1f else 0f)
-            .apply { marginEnd = Ui.dp(this@VaultActivity, 7) }
+    /** A detail line: label, value (masked for secrets until revealed), a copy button, and (from the keyboard) a fill button. */
+    private fun detailRow(card: Card, label: String, slot: CardFields.Slot, value: String, secret: Boolean): LinearLayout {
+        val key = card.id + "|" + slot.name
+        val shown = !secret || revealed.contains(key)
+        val row = Ui.row(this).apply { setPadding(0, Ui.dp(context, 8), 0, 0) }
+
+        row.addView(Ui.text(this, label, 11.5f, Ui.MUTED), LinearLayout.LayoutParams(Ui.dp(this, 62), LinearLayout.LayoutParams.WRAP_CONTENT))
+        val display = if (shown) groom(slot, value) else maskFor(slot, value)
+        row.addView(Ui.text(this, display, 14.5f, Color.WHITE, true), Ui.lp(0, weight = 1f))
+
+        // 📋 view & copy (fingerprint for secrets)
+        row.addView(iconBtn(if (secret && !shown) "👁 Copy" else "📋 Copy") {
+            if (secret && !revealed.contains(key)) {
+                authenticate("View card detail", "Fingerprint or PIN to reveal $label",
+                    onOk = { revealed.add(key); copyDetail(label, value); render() })
+            } else {
+                copyDetail(label, value)
+            }
+        })
+
+        // ⌨ fill the field you came from — only meaningful when opened from the keyboard, not from Settings
+        if (!fromSettings) row.addView(iconBtn("⌨") {
+            Vault.pending = value
+            Toast.makeText(this, "Typing it in…", Toast.LENGTH_SHORT).show(); finish()
+        })
+        return row
+    }
+
+    private fun maskFor(slot: CardFields.Slot, value: String) = when (slot) {
+        CardFields.Slot.NUMBER -> "•••• " + value.filter { it.isDigit() }.takeLast(4)
+        CardFields.Slot.CVV -> "•••"
+        CardFields.Slot.EXP -> "••/••"
+        else -> value
+    }
+
+    private fun groom(slot: CardFields.Slot, value: String) = when (slot) {
+        CardFields.Slot.NUMBER -> value.filter { it.isDigit() }.chunked(4).joinToString(" ")
+        else -> value
+    }
+
+    private fun copyDetail(label: String, value: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText(label, value)
+            if (Build.VERSION.SDK_INT >= 33) {
+                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+            }
+            cm.setPrimaryClip(clip)
+            Toast.makeText(this, "$label copied", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Couldn't copy", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun iconBtn(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text; gravity = Gravity.CENTER; textSize = 12f
+        setTextColor(0xFFE7E2FF.toInt())
+        background = Ui.round(0xFF3A3170.toInt(), Ui.dp(context, 10).toFloat(), Ui.dp(context, 1), 0xFF4A3F86.toInt())
+        setPadding(Ui.dp(context, 10), Ui.dp(context, 7), Ui.dp(context, 10), Ui.dp(context, 7))
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { marginStart = Ui.dp(context, 6) }
+    }
 
     // ---------------------------------------------------------------- add-by-typing form
 
@@ -259,23 +342,6 @@ class VaultActivity : Activity() {
     }
 
     // ---------------------------------------------------------------- small view helpers
-
-    private fun fillBtn(text: String, value: String, primary: Boolean, danger: Boolean = false, onClick: (() -> Unit)? = null) =
-        TextView(this).apply {
-            this.text = text; gravity = Gravity.CENTER; textSize = 12f
-            setTextColor(if (danger) 0xFFFF8E8E.toInt() else if (primary) 0xFFE7E2FF.toInt() else Ui.TEXT)
-            background = Ui.round(
-                if (danger) 0xFF3A2020.toInt() else if (primary) 0xFF3A3170.toInt() else Ui.CARD2,
-                Ui.dp(context, 11).toFloat(), Ui.dp(context, 1),
-                if (primary) 0xFF4A3F86.toInt() else Ui.CARD2)
-            setOnClickListener {
-                if (onClick != null) { onClick(); return@setOnClickListener }
-                if (value.isBlank()) { Toast.makeText(context, "Nothing saved for this field.", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
-                Vault.pending = value
-                Toast.makeText(context, "Typing it in…", Toast.LENGTH_SHORT).show()
-                finish()
-            }
-        }
 
     private fun dashBtn(text: String, onClick: () -> Unit) = TextView(this).apply {
         this.text = text; gravity = Gravity.CENTER; textSize = 12.5f

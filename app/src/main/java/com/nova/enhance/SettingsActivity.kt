@@ -135,7 +135,7 @@ class SettingsActivity : BaseActivity() {
             background = Ui.round(Ui.CARD, Ui.dp(c, 16).toFloat())
             setPadding(Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14), Ui.dp(c, 14))
             setOnClickListener {
-                startActivity(Intent(c, VaultActivity::class.java))
+                startActivity(Intent(c, VaultActivity::class.java).putExtra("from_settings", true))
             }
         }
         card.addView(Ui.text(c, "💳", 18f, Ui.ACCENT, true).apply {
