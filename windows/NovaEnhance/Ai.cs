@@ -10,6 +10,8 @@ namespace NovaEnhance;
 record Provider(string Id, string Label, string Api, string BaseUrl, string DefaultModel, string KeyUrl);
 
 class AiException : Exception { public AiException(string m) : base(m) { } }
+/// <summary>💳 This specific key's quota is used up — Nova rotates to the next key of the same AI before anything else.</summary>
+class Quota : AiException { public Quota(string m) : base(m) { } }
 
 /// <summary>The same five AIs as the phone, Gemini first. Busy errors are retried; thinking is turned off for quick jobs.</summary>
 static class Ai
@@ -257,6 +259,32 @@ static class Ai
     /// <summary>💳 The AI key's quota was used up less than an hour ago: Nova searches without AI meanwhile.</summary>
     public static bool QuotaOut => DateTime.Now - quotaAt < TimeSpan.FromMinutes(60);
 
+    // ---- 🔑 Multiple keys per provider, rotation A (use one until its quota is spent, then the next of the same AI) ----
+    static readonly Dictionary<string, DateTime> keySpent = new();   // "<provider>#<index>" → when its quota was last hit
+    static readonly object keyLock = new();
+
+    /// <summary>All non-empty keys for a provider: key_&lt;p&gt; (Key 1) then key_&lt;p&gt;_2 … key_&lt;p&gt;_5.</summary>
+    public static List<string> Keys(string p)
+    {
+        var list = new List<string>();
+        var k0 = Store.Key(p); if (k0.Length > 0) list.Add(k0);
+        for (int i = 2; i <= MaxKeys; i++) { var k = Store.Secret("key_" + p + "_" + i); if (k.Length > 0) list.Add(k); }
+        return list;
+    }
+    public const int MaxKeys = 5;
+
+    /// <summary>Read / write a key by its slot (1-based). Slot 1 is the plain key_&lt;p&gt;.</summary>
+    public static string KeyAt(string p, int slot) => slot <= 1 ? Store.Key(p) : Store.Secret("key_" + p + "_" + slot);
+    public static void SetKeyAt(string p, int slot, string v) { if (slot <= 1) Store.SetKey(p, v); else Store.SetSecret("key_" + p + "_" + slot, v?.Trim()); }
+
+    /// <summary>This key's quota was hit less than an hour ago (skip it meanwhile).</summary>
+    public static bool KeySpent(string p, int index) { lock (keyLock) return keySpent.TryGetValue(p + "#" + index, out var t) && DateTime.Now - t < TimeSpan.FromMinutes(60); }
+    static void MarkKeySpent(string p, int index) { lock (keyLock) keySpent[p + "#" + index] = DateTime.Now; }
+    /// <summary>Every key of this provider is spent right now.</summary>
+    public static bool AllKeysSpent(string p) { var ks = Keys(p); if (ks.Count == 0) return false; for (int i = 0; i < ks.Count; i++) if (!KeySpent(p, i)) return false; return true; }
+    /// <summary>The 1-based slot of the key Nova is using now (first key not spent), for the status badge. 0 = none.</summary>
+    public static int ActiveSlot(string p) { var ks = Keys(p); for (int i = 0; i < ks.Count; i++) if (!KeySpent(p, i)) return i + 1; return ks.Count > 0 ? 1 : 0; }
+
     /// <summary>One question, one answer. Retries busy/connection errors twice.</summary>
     public static async Task<string> Chat(string system, string user, bool fast = true, bool json = false, Provider p = null, CancellationToken ct = default)
     {
@@ -324,19 +352,31 @@ static class Ai
         // 🧠 Every AI task asks the brain: the rules that apply are added to its instructions.
         if (!AdminLock.InSandbox) system = (system ?? "") + Brain.Guide(system, user);   // 🔐 locked Enhance / PDF: never your Brain
         p ??= Active() ?? throw new AiException("No AI key yet — add one in Settings → AI & API keys");
-        var key = Store.Key(p.Id);
-        if (p.Id is "local" or "server") { if (key.Length == 0) key = "nova"; }   // local servers need no key
-        else if (key.Length == 0) throw new AiException($"No {p.Label} key — add it in Settings → AI & API keys");
         var model = Store.Model(p.Id);
+        bool cloud = p.Id is not ("local" or "server");
+        var keys = cloud ? Keys(p.Id) : new List<string> { Store.Key(p.Id) is { Length: > 0 } lk ? lk : "nova" };
+        if (cloud && keys.Count == 0) throw new AiException($"No {p.Label} key — add it in Settings → AI & API keys");
+
         Exception last = null;
-        for (int attempt = 0; attempt < 3; attempt++)
+        // rotation A: use one key until its quota is spent, then the next key of the SAME provider.
+        for (int ki = 0; ki < keys.Count; ki++)
         {
-            try { return await Once(p, key, model, system, user, fast, json, ct); }
-            catch (Busy e) { last = e; await Task.Delay(1500 * (attempt + 1), ct); }
-            catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }
-            catch (HttpRequestException e) { last = new AiException("No connection — check the internet or VPN (" + e.Message + ")"); await Task.Delay(1200, ct); }
-            catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); }
+            if (cloud && KeySpent(p.Id, ki) && !AllKeysSpent(p.Id)) continue;   // skip a spent key while another is still fresh
+            bool quota = false;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try { return await Once(p, keys[ki], model, system, user, fast, json, ct); }
+                catch (Quota e) { last = e; quota = true; break; }   // this key is out — rotate to the next key
+                catch (Busy e) { last = e; await Task.Delay(1500 * (attempt + 1), ct); }
+                catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }
+                catch (HttpRequestException e) { last = new AiException("No connection — check the internet or VPN (" + e.Message + ")"); await Task.Delay(1200, ct); }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); }
+            }
+            if (quota && cloud) { MarkKeySpent(p.Id, ki); continue; }   // next key of the same provider
+            if (!quota) break;   // a non-quota failure after retries — stop
         }
+        // every key tried: only when the whole provider is out of quota do other features fall back to local search for an hour
+        if (cloud && AllKeysSpent(p.Id)) { quotaAt = DateTime.Now; last ??= new Quota($"💳 All {p.Label} keys are out of quota — Nova answers with its own search. Add another key, or try again later."); }
         throw last is AiException ? last : new AiException($"{p.Label} is busy right now — try again in a moment");
     }
 
@@ -546,10 +586,10 @@ static class Ai
         // 💳 Quota used up (not just busy): say it once in plain words, no retries; Nova answers with its own search for an hour.
         if (code == 429 && Regex.IsMatch(text ?? "", "quota|RESOURCE_EXHAUSTED|billing|credit", RegexOptions.IgnoreCase))
         {
-            var first = !QuotaOut;
-            quotaAt = DateTime.Now;
-            if (first) Log.Warn("AI", "💳 The AI quota of this key is used up for now — Nova uses its own search (no AI) for an hour, or add another AI key in Settings → AI & API keys.");
-            throw new AiException("💳 The AI quota of this key is used up for now — Nova answers with its own search (no AI). Add another AI key, or try again later.");
+            // One key's quota is used up — throw Quota so ChatOneCore rotates to the next key of the same AI. The global
+            // "no AI for an hour" flag is set by ChatOneCore ONLY when every key of the provider is spent.
+            if (!QuotaOut) Log.Warn("AI", "💳 An AI key's quota is used up — Nova rotates to your next key, or uses its own search when all keys are spent.");
+            throw new Quota("💳 This AI key's quota is used up — switching to your next key / Nova's own search.");
         }
         if (code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529) throw new Busy($"{code}");
         if (!res.IsSuccessStatusCode)

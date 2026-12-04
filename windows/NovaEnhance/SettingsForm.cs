@@ -201,33 +201,47 @@ partial class SettingsForm : NovaForm
         LocalSection();
         ServerSection();
 
+        page.Add(Th.Section("When a key runs out"));
+        Note("Add one or more keys per AI. Nova uses one key until its daily quota is spent, then switches to the next key of the same AI (rotation A); only when all of an AI's keys are spent does it fall back to another AI or its own search. Each key shows its own quota light. Tip: create each Gemini key in its OWN Google project (same account) so the quota actually adds up.", Th.Muted);
+
         foreach (var p in Ai.All.Where(x => x.Id is not ("local" or "server")))
         {
             var pp = p;
-            page.Add(Th.Section(p.Label));
-            var grid = page.Add(new TableLayoutPanel { ColumnCount = 2, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0) }, true);
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            grid.Controls.Add(Th.L("API key", 9.5f, Th.Muted), 0, 0);
-            var key = Th.Box(false, 1, true); key.Text = Store.Key(p.Id); key.Dock = DockStyle.Fill;
-            grid.Controls.Add(key, 1, 0);
-            grid.Controls.Add(Th.L("Model", 9.5f, Th.Muted), 0, 1);
-            var model = Th.NoSpell(Th.Box(false)); model.Text = Store.Model(p.Id); model.Dock = DockStyle.Fill;
-            grid.Controls.Add(model, 1, 1);
-            var btns = page.Add(Th.Row(false));
-            var status = Th.L("", 9.5f, Th.Muted);
-            btns.Controls.Add(Th.B("Save & test", async () =>
+            int active = Ai.ActiveSlot(pp.Id);
+            page.Add(Th.Section(p.Label + (active > 0 && Ai.Keys(pp.Id).Count > 1 ? "   ·   in use: Key " + active : "")));
+            var boxes = new List<TextBox>();
+            int have = Ai.Keys(pp.Id).Count;
+            int show = Math.Min(Ai.MaxKeys, Math.Max(1, have + 1));   // existing keys + one empty slot to add another
+            for (int s = 1; s <= show; s++)
             {
-                Store.SetKey(pp.Id, key.Text);
+                var row = page.Add(Th.Row(false));
+                bool hasK = Ai.KeyAt(pp.Id, s).Length > 0;
+                bool spent = hasK && Ai.KeySpent(pp.Id, s - 1);
+                if (hasK) row.Controls.Add(new PictureBox { Image = Lights.Image(spent ? Lights.Kind.Red : Lights.Kind.Green, 12), Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 6, 2, 0) });
+                else row.Controls.Add(Th.L("○", 11, Th.Muted));
+                row.Controls.Add(Th.L("Key " + s, 9.5f, Th.Muted));
+                var key = Th.Box(false, 1, true); key.Text = Ai.KeyAt(pp.Id, s); key.Width = 330;
+                boxes.Add(key); row.Controls.Add(key);
+                row.Controls.Add(Th.B("🔗 Get key", () => Shell.Open(pp.KeyUrl)));
+                row.Controls.Add(Th.B("📋 Paste", () => { try { var t = Clipboard.GetText(); if (t.Trim().Length > 0) key.Text = t.Trim(); } catch { } }));
+                row.Controls.Add(Th.B("👁", () => key.UseSystemPasswordChar = !key.UseSystemPasswordChar));
+                row.Controls.Add(Th.B("🗑", () => key.Text = ""));
+                if (hasK) row.Controls.Add(Th.L(spent ? "🔴 spent · resets ~12:00" : "🟢 ready", 9f, spent ? Th.Warn : Th.Good));
+            }
+            var br = page.Add(Th.Row(false));
+            br.Controls.Add(Th.L("Model", 9.5f, Th.Muted));
+            var model = Th.NoSpell(Th.Box(false)); model.Text = Store.Model(p.Id); model.Width = 230; br.Controls.Add(model);
+            var status = Th.L("", 9.5f, Th.Muted); status.Margin = new Padding(6, 8, 0, 0);
+            br.Controls.Add(Th.B("Save all & test", async () =>
+            {
+                for (int s = 1; s <= boxes.Count; s++) Ai.SetKeyAt(pp.Id, s, boxes[s - 1].Text);
                 Store.SetModel(pp.Id, model.Text.Trim().Length == 0 ? pp.DefaultModel : model.Text);
-                if (key.Text.Trim().Length == 0) { status.Text = "Key removed"; return; }
+                if (Ai.Keys(pp.Id).Count == 0) { status.Text = "No key yet"; status.ForeColor = Th.Muted; return; }
                 status.Text = "Testing…"; status.ForeColor = Th.Muted;
-                try { var s = await Ai.Test(pp); status.Text = $"✓ Works · {s:0.0} s"; status.ForeColor = Th.Good; }
+                try { var sX = await Ai.Test(pp); status.Text = $"✓ Works · {sX:0.0} s"; status.ForeColor = Th.Good; Draw("AI & API keys"); }
                 catch (Exception e) { status.Text = "⚠ " + e.Message; status.ForeColor = Th.Bad; }
             }, true));
-            btns.Controls.Add(Th.B("Get a key", () => Shell.Open(pp.KeyUrl)));
-            status.Margin = new Padding(4, 8, 0, 0);
-            btns.Controls.Add(status);
+            br.Controls.Add(status);
         }
     }
 
