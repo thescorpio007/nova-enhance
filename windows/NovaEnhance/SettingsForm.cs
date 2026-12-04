@@ -124,6 +124,7 @@ partial class SettingsForm : NovaForm
             switch (section)
             {
                 case "AI & API keys": AiKeys(); break;
+                case "🪫 Reduce AI usage": ConservePage(); break;
                 case "⚙ AI for each feature": AiPerFeature(); break;
                 case "About me": AboutMe(); break;
                 case "Enhancement": Enhancement(); break;
@@ -485,6 +486,7 @@ partial class SettingsForm : NovaForm
         }
 
         page.Add(Th.Section("✦ AI search"));
+        if (Conserve.On) Note("🔒 These are managed by 🪫 Reduce AI usage (1.7) and set to save quota. Change any here to override it.", Th.Good);
         page.Add(Th.Check("✦ AI search in every search (email, project files, conversations)", SmartSearch.On, v => SmartSearch.On = v));
         page.Add(Th.Check("✦ AI search may see the subject + first lines of the candidate emails, to pick the best (your cloud AI, even when “What the AI may see” is C)", SmartSearch.RankSees, v => SmartSearch.RankSees = v));
         Note("Search planning and ranking use your cloud AI (" + Ai.LabelOf(SmartSearch.Cloud()) + ") — a local model is too slow for it; your local AI stays for files and conversations. Words in \"quotes\", subject: and -words are hard rules (the ? button next to each search box shows all the Windows search tricks).", Th.Muted);

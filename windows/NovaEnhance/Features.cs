@@ -31,6 +31,7 @@ static class Features
         new("1.4", "⚙ AI for each feature", "⚙ AI for each feature", "ai for each|per feature|model"),
         new("1.5", "✦ Prompts", "✦ Prompts", "prompt|favourite question"),
         new("1.6", "👤 About me", "About me", "about me|profile|my field|role"),
+        new("1.7", "🪫 Reduce AI usage", "🪫 Reduce AI usage", "reduce ai|conserve|quota|save quota|less ai|cut usage|cheap"),
         new("2.1", "💻 Local data", "💻 Local data", "local|f:\\\\|local folder|local copy"),
         new("2.2", "🏢 Network server", "🏢 Network server", "network|server|s:\\\\|official|mza dc|listing"),
         new("2.3", "🌐 Office VPN", "🌐 Office VPN", "vpn|forti|openconnect|office network"),
