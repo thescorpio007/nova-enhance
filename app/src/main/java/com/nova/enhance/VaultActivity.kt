@@ -6,7 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.view.autofill.AutofillManager
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.text.InputType
@@ -131,6 +134,8 @@ class VaultActivity : Activity() {
         root.addView(Ui.text(this, "Tap a field to type it into the page or app you came from.", 12.5f, Ui.MUTED),
             Ui.lp(top = Ui.dp(this, 4)))
 
+        autofillBanner()
+
         val cards = Vault.load(this)
         if (cards.isEmpty()) {
             root.addView(Ui.text(this, "No cards yet. Add one below — it's encrypted on this phone only.", 13f, Ui.MUTED),
@@ -152,6 +157,36 @@ class VaultActivity : Activity() {
             "🔒 Stored encrypted on this phone only (fingerprint / PIN to open) · never backed up or synced · CVV saved under the same lock.",
             11f, 0xFFFFD47A.toInt()).apply { setLineSpacing(0f, 1.3f) },
             Ui.lp(top = Ui.dp(this, 12)))
+    }
+
+    private fun autofillBanner() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val am = try { getSystemService(AutofillManager::class.java) } catch (_: Exception) { null } ?: return
+        val enabled = try { am.hasEnabledAutofillServices() } catch (_: Exception) { false }
+        if (enabled) {
+            root.addView(Ui.text(this, "⚡ One-tap autofill is ON — Nova offers your cards on card fields in any app or page.",
+                11.5f, 0xFF8FE6A6.toInt()).apply { setLineSpacing(0f, 1.3f) }, Ui.lp(top = Ui.dp(this, 12)))
+            return
+        }
+        val b = TextView(this).apply {
+            text = "⚡ Turn on one-tap autofill\nFill cards on any page or app — not only from this screen"
+            textSize = 12.5f; setTextColor(0xFFE7E2FF.toInt()); setLineSpacing(0f, 1.3f)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(context, 14), Ui.dp(context, 12), Ui.dp(context, 14), Ui.dp(context, 12))
+            background = Ui.round(0xFF221E40.toInt(), Ui.dp(context, 12).toFloat(), Ui.dp(context, 1), 0xFF4A3F86.toInt())
+            setOnClickListener {
+                try {
+                    val i = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
+                    i.data = Uri.parse("package:$packageName")
+                    startActivity(i)
+                } catch (_: Exception) {
+                    try { startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Exception) {
+                        Toast.makeText(context, "Open Settings ▸ Passwords & autofill ▸ Autofill service ▸ Nova Enhance", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        root.addView(b, Ui.lp(top = Ui.dp(this, 12)))
     }
 
     private fun addCardView(card: Card) {

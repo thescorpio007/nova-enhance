@@ -150,6 +150,17 @@
         <activity android:name=".VaultActivity" android:exported="false"
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize" />
+        <!-- 💳 Autofill: the service Android asks when a card field is focused; the invisible auth activity
+             the chip launches to unlock before filling. No fixed orientation on the translucent activity. -->
+        <service android:name=".NovaAutofillService"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter><action android:name="android.service.autofill.AutofillService" /></intent-filter>
+            <meta-data android:name="android.autofill" android:resource="@xml/autofill_service" />
+        </service>
+        <activity android:name=".AutofillAuthActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" />
         <!-- 🖧 Nova's own office VPN (Fortinet SSL VPN) — for Nova only -->
         <service android:name=".FortiVpn" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
