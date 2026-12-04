@@ -214,19 +214,19 @@ partial class SettingsForm : NovaForm
             int show = Math.Min(Ai.MaxKeys, Math.Max(1, have + 1));   // existing keys + one empty slot to add another
             for (int s = 1; s <= show; s++)
             {
-                var row = page.Add(Th.Row(false));
+                var kr = page.Add(Th.Row(false));
                 bool hasK = Ai.KeyAt(pp.Id, s).Length > 0;
                 bool spent = hasK && Ai.KeySpent(pp.Id, s - 1);
-                if (hasK) row.Controls.Add(new PictureBox { Image = Lights.Image(spent ? Lights.Kind.Red : Lights.Kind.Green, 12), Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 6, 2, 0) });
-                else row.Controls.Add(Th.L("○", 11, Th.Muted));
-                row.Controls.Add(Th.L("Key " + s, 9.5f, Th.Muted));
+                if (hasK) kr.Controls.Add(new PictureBox { Image = Lights.Image(spent ? Lights.Kind.Red : Lights.Kind.Green, 12), Width = 16, Height = 16, SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.Transparent, Margin = new Padding(0, 6, 2, 0) });
+                else kr.Controls.Add(Th.L("○", 11, Th.Muted));
+                kr.Controls.Add(Th.L("Key " + s, 9.5f, Th.Muted));
                 var key = Th.Box(false, 1, true); key.Text = Ai.KeyAt(pp.Id, s); key.Width = 330;
-                boxes.Add(key); row.Controls.Add(key);
-                row.Controls.Add(Th.B("🔗 Get key", () => Shell.Open(pp.KeyUrl)));
-                row.Controls.Add(Th.B("📋 Paste", () => { try { var t = Clipboard.GetText(); if (t.Trim().Length > 0) key.Text = t.Trim(); } catch { } }));
-                row.Controls.Add(Th.B("👁", () => key.UseSystemPasswordChar = !key.UseSystemPasswordChar));
-                row.Controls.Add(Th.B("🗑", () => key.Text = ""));
-                if (hasK) row.Controls.Add(Th.L(spent ? "🔴 spent · resets ~12:00" : "🟢 ready", 9f, spent ? Th.Warn : Th.Good));
+                boxes.Add(key); kr.Controls.Add(key);
+                kr.Controls.Add(Th.B("🔗 Get key", () => Shell.Open(pp.KeyUrl)));
+                kr.Controls.Add(Th.B("📋 Paste", () => { try { var t = Clipboard.GetText(); if (t.Trim().Length > 0) key.Text = t.Trim(); } catch { } }));
+                kr.Controls.Add(Th.B("👁", () => key.UseSystemPasswordChar = !key.UseSystemPasswordChar));
+                kr.Controls.Add(Th.B("🗑", () => key.Text = ""));
+                if (hasK) kr.Controls.Add(Th.L(spent ? "🔴 spent · resets ~12:00" : "🟢 ready", 9f, spent ? Th.Warn : Th.Good));
             }
             var br = page.Add(Th.Row(false));
             br.Controls.Add(Th.L("Model", 9.5f, Th.Muted));
