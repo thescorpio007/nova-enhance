@@ -1763,17 +1763,31 @@ class AskForm : NovaForm
     void MarkHandled(MailHit h) => MarkHandled(h, "");
     void MarkHandled(MailHit h, string reason)
     {
+        if (h == null) return;
         bool notMine = reason == "not my action";
-        if (notMine) NotMine.Mark(h); else { Outstanding.MarkHandled(h, true); NovaEnhance.Work.LogMail(h, "✓ Handled"); }
+        // Confirm to the user FIRST — so a later refresh hiccup can never swallow the feedback.
         lastHandled = h;
-        var i = list.Order.IndexOf(h);
-        hits.Remove(h); rawHits.Remove(h);
-        ShowList();
-        if (wide && list.Order.Count > 0) list.Select(list.Order[Math.Clamp(i, 0, list.Order.Count - 1)]);
+        undoBtn.Visible = true;
         info.Text = notMine
             ? $"🙅 “{h.Subject}” marked as not your action — hidden, and Nova is learning the pattern (↩ Undo at the bottom)."
             : $"✓ “{h.Subject}” marked as handled — it won't show as waiting again (↩ Undo handled at the bottom).";
-        undoBtn.Visible = true;
+        try
+        {
+            if (notMine) NotMine.Mark(h); else { Outstanding.MarkHandled(h, true); NovaEnhance.Work.LogMail(h, "✓ Handled"); }
+            var i = list.Order.IndexOf(h);
+            // Remove by Outlook entry id, not object identity: a background refresh may have rebuilt the list
+            // with new MailHit instances, so Remove(h) would quietly miss and the card would stay on screen.
+            bool Same(MailHit x) => ReferenceEquals(x, h) || (!string.IsNullOrEmpty(h.Entry) && x.Entry == h.Entry);
+            hits.RemoveAll(Same); rawHits.RemoveAll(Same);
+            ShowList();
+            if (wide && list.Order.Count > 0) list.Select(list.Order[Math.Clamp(i, 0, list.Order.Count - 1)]);
+        }
+        catch (Exception e)
+        {
+            Log.Warn("mark handled", e.Message);
+            info.Text = (notMine ? "🙅 Marked as not your action" : "✓ Marked as handled") +
+                        " — press ⟳ Refresh if it's still in the list. (" + e.Message + ")";
+        }
     }
 
     void UndoHandled()
