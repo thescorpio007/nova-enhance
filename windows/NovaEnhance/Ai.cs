@@ -280,6 +280,24 @@ static class Ai
     /// <summary>This key's quota was hit less than an hour ago (skip it meanwhile).</summary>
     public static bool KeySpent(string p, int index) { lock (keyLock) return keySpent.TryGetValue(p + "#" + index, out var t) && DateTime.Now - t < TimeSpan.FromMinutes(60); }
     static void MarkKeySpent(string p, int index) { lock (keyLock) keySpent[p + "#" + index] = DateTime.Now; }
+
+    // Per-key running usage count (our own tally — Google gives no live "remaining quota" for consumer keys).
+    static readonly Dictionary<string, (string Day, int N)> keyUse = new();
+    /// <summary>How many calls Nova has sent through this key today (resets at midnight / app restart). For the quota badge.</summary>
+    public static int KeyUsedToday(string p, int index)
+    {
+        lock (keyLock) return keyUse.TryGetValue(p + "#" + index, out var v) && v.Day == DateTime.Now.ToString("yyyy-MM-dd") ? v.N : 0;
+    }
+    static void MarkKeyUsed(string p, int index)
+    {
+        var day = DateTime.Now.ToString("yyyy-MM-dd");
+        lock (keyLock)
+        {
+            var k = p + "#" + index;
+            var cur = keyUse.TryGetValue(k, out var v) && v.Day == day ? v.N : 0;
+            keyUse[k] = (day, cur + 1);
+        }
+    }
     /// <summary>Every key of this provider is spent right now.</summary>
     public static bool AllKeysSpent(string p) { var ks = Keys(p); if (ks.Count == 0) return false; for (int i = 0; i < ks.Count; i++) if (!KeySpent(p, i)) return false; return true; }
     /// <summary>The 1-based slot of the key Nova is using now (first key not spent), for the status badge. 0 = none.</summary>
@@ -365,7 +383,7 @@ static class Ai
             bool quota = false;
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                try { return await Once(p, keys[ki], model, system, user, fast, json, ct); }
+                try { var res = await Once(p, keys[ki], model, system, user, fast, json, ct); if (cloud) MarkKeyUsed(p.Id, ki); return res; }
                 catch (Quota e) { last = e; quota = true; break; }   // this key is out — rotate to the next key
                 catch (Busy e) { last = e; await Task.Delay(1500 * (attempt + 1), ct); }
                 catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }

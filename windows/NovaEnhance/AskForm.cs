@@ -1982,6 +1982,7 @@ class BriefForm : NovaForm
             l.OnSummary = Summary;
             l.OnDraft = Draft;
             l.OnHandled = Handled;
+            l.OnNotMine = NotMineAction;
             l.OnSelect = h =>
             {
                 foreach (var o in new[] { needs, follow, fyi }) if (o != me) o.Unselect();
@@ -2000,6 +2001,7 @@ class BriefForm : NovaForm
         pane.OnSummary = Summary;
         pane.OnDraft = Draft;
         pane.OnHandled = Handled;
+        pane.OnNotMine = NotMineAction;
         pickBar.HandledMany = needs.OnHandledMany; pickBar.AskMany = needs.OnAskMany;
 
         layoutTimer = new System.Windows.Forms.Timer { Interval = 180 };
@@ -2199,6 +2201,31 @@ class BriefForm : NovaForm
         Draw();
         message.Visible = true; message.Text = $"✓ “{h.Subject}” marked as handled — it won't show as waiting again.";
         top.FitAll();
+    }
+
+    /// <summary>🙅 Not my action in the brief: hide it, learn the pattern, then read it with the AI to say WHY.</summary>
+    void NotMineAction(MailHit h)
+    {
+        if (h == null) return;
+        NotMine.Mark(h, false);                                  // mark + learn the offline pattern now
+        bool Same(MailHit x) => ReferenceEquals(x, h) || (!string.IsNullOrEmpty(h.Entry) && x.Entry == h.Entry);
+        lastNeeds.RemoveAll(Same); lastFollow.RemoveAll(Same);
+        Draw();
+        message.Visible = true;
+        message.Text = $"🙅 “{h.Subject}” marked as not your action — hidden, and Nova is learning the pattern.";
+        top.FitAll();
+        ExplainNotMine(h);                                       // read it carefully and show the reason
+    }
+
+    async void ExplainNotMine(MailHit h)
+    {
+        string reason = NotMine.Likely(h);                       // instant offline guess
+        if (Store.AiSeesFull && NotMine.LearnWithAi)
+        {
+            try { var r = await NotMine.Explain(h); if (r.Length > 0) reason = r; } catch { }
+        }
+        if (reason.Length == 0) return;
+        try { BeginInvoke(() => { message.Visible = true; message.Text = $"🙅 “{h.Subject}” — Nova learned: {reason}. It'll pre-flag similar ones next time."; top.FitAll(); }); } catch { }
     }
 
     public async void Reload()

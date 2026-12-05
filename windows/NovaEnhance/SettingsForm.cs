@@ -227,7 +227,14 @@ partial class SettingsForm : NovaForm
                 kr.Controls.Add(Th.B("📋 Paste", () => { try { var t = Clipboard.GetText(); if (t.Trim().Length > 0) key.Text = t.Trim(); } catch { } }));
                 kr.Controls.Add(Th.B("👁", () => key.UseSystemPasswordChar = !key.UseSystemPasswordChar));
                 kr.Controls.Add(Th.B("🗑", () => key.Text = ""));
-                if (hasK) kr.Controls.Add(Th.L(spent ? "🔴 spent · resets ~12:00" : "🟢 ready", 9f, spent ? Th.Warn : Th.Good));
+                if (hasK)
+                {
+                    int used = Ai.KeyUsedToday(pp.Id, s - 1);
+                    string badge = spent
+                        ? "🔴 quota spent · resets ~12:00"
+                        : "🟢 quota ready" + (used > 0 ? " · ~" + used + " used" : "");
+                    kr.Controls.Add(Th.L(badge, 9f, spent ? Th.Warn : Th.Good));
+                }
             }
             var br = page.Add(Th.Row(false));
             br.Controls.Add(Th.L("Model", 9.5f, Th.Muted));
