@@ -477,6 +477,12 @@ partial class SettingsForm : NovaForm
         Opt("D · B and C together", "", Store.AiSees == "D", () => Store.AiSees = "D");
         Note("Check your company's IT / data policy before letting an outside AI read work email.", Th.Warn);
 
+        page.Add(Th.Section("🙅 Not my action"));
+        page.Add(Th.Check("Read the email with AI to learn WHY it isn't your action (one small AI call per mark)", NotMine.LearnWithAi, v => { NotMine.LearnWithAi = v; Draw("Email & AI"); }));
+        Note(NotMine.LearnWithAi
+            ? "On — each time you mark an email \"Not my action\", Nova reads it, records the reason, and gets better at pre-flagging similar ones. Needs \"What the AI may see\" on C or D."
+            : "Off — Nova still learns the pattern offline (from / only-in-Cc / confirmation), but spends no AI call and won't explain the reason.", Th.Muted);
+
         page.Add(Th.Section("Search range"));
         var rr = page.Add(Th.Row());
         foreach (var (v, l) in new[] { ("3m", "3 months"), ("12m", "12 months"), ("pc", "All on this PC  (default)"), ("all365", "All + Microsoft 365") })

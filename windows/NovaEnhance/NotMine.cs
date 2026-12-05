@@ -10,6 +10,9 @@ namespace NovaEnhance;
 /// </summary>
 static class NotMine
 {
+    /// <summary>When on, marking "Not my action" also reads the email with the AI to learn WHY (one small call). Off = offline learning only.</summary>
+    public static bool LearnWithAi { get => Store.Bool("win_notmine_ai", true); set => Store.SetBool("win_notmine_ai", value); }
+
     static readonly string[] ConfirmWords = { "proceed", "approved", "approve", "noted", "no objection", "acknowledged", "for your information", "fyi", "for information", "no action", "well received", "received with thanks", "closed", "confirmed" };
     static readonly string[] DcHints = { "document control", "doc control", "controller", "dc team", "aconex", "thinkproject", "asite" };
 
@@ -111,6 +114,6 @@ static class NotMine
         var off = Likely(h);
         if (off.Length > 0) Learn($"\"{Outstanding.NormSubject(h.Subject)}\" from {h.FromName} — {off}");
         // Then read it carefully with the AI to learn the real reason (background; respects quota — just skips on failure).
-        if (runAi && Store.AiSeesFull) _ = Task.Run(async () => { try { await Explain(h); } catch { } });
+        if (runAi && LearnWithAi && Store.AiSeesFull) _ = Task.Run(async () => { try { await Explain(h); } catch { } });
     }
 }

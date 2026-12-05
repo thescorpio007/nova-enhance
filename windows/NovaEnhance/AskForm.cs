@@ -1794,7 +1794,7 @@ class AskForm : NovaForm
     async void ExplainNotMine(MailHit h)
     {
         string reason = NotMine.Likely(h);                 // instant offline guess (no AI / quota)
-        if (Store.AiSeesFull)
+        if (Store.AiSeesFull && NotMine.LearnWithAi)
         {
             try { BeginInvoke(() => { if (lastHandled == h) info.Text = $"🙅 “{h.Subject}” — ✦ Nova is reading it to learn why…"; }); } catch { }
             try { var r = await NotMine.Explain(h); if (r.Length > 0) reason = r; } catch { }
