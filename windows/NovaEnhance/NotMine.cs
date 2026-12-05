@@ -38,7 +38,7 @@ static class NotMine
     {
         var sys = "You decide whether an email needs ACTION from the reader (an architect / design coordinator), or is informational / owned by someone else " +
                   "(e.g. a Document Controller confirming \"Proceed\" or \"Code 2\", a reply where the reader is only in Cc, an FYI, a forward for the record). " +
-                  "The reader is: " + Me.Name + " <" + string.Join(", ", Me.Addrs) + ">. " +
+                  "The reader is: " + Me.Name + " <" + string.Join(", ", Me.Addrs) + ">." + LearnedContext() + " " +
                   "Answer ONLY compact JSON: {\"mine\":true|false,\"reason\":\"max 12 words\"}. mine=false means it is NOT the reader's action.";
         var user = $"From: {h.FromName} <{h.FromAddr}>\nTo: {h.To}\nCc: {h.Cc}\nSubject: {h.Subject}\n\n{h.FirstLines(1200)}";
         try
@@ -61,17 +61,56 @@ static class NotMine
     }
     static void Learn(string line)
     {
+        if (string.IsNullOrWhiteSpace(line)) return;
         var a = Lessons();
         if (a.Contains(line)) return;
         a.Add(line);
         Store.Set("win_notmine", new JsonArray(a.TakeLast(200).Select(x => (JsonNode)x).ToArray()).ToJsonString());
     }
 
-    /// <summary>Marks it done with the reason (Outlook untouched) and learns in the background.</summary>
+    /// <summary>The learned patterns, as a short block to give the AI as context so it keeps getting better.</summary>
+    static string LearnedContext()
+    {
+        var l = Lessons();
+        return l.Count == 0 ? "" :
+            "\nPatterns you already learned from THIS user (apply them):\n- " + string.Join("\n- ", l.TakeLast(40));
+    }
+
+    /// <summary>
+    /// The user has just decided this email is NOT their action. The AI reads From / To / Cc / body carefully and
+    /// returns a short reason WHY (who owns it / why nothing is needed), and Nova learns a reusable rule from it,
+    /// so next time it can pre-flag and explain similar emails. Returns the plain reason to show the user.
+    /// </summary>
+    public static async Task<string> Explain(MailHit h, CancellationToken ct = default)
+    {
+        var sys = "An architect / design coordinator has decided this email does NOT need their action. " +
+                  "Read From / To / Cc / Subject / body carefully and say WHY it is not their action — who it belongs to " +
+                  "(e.g. the Document Controller, another discipline), or why nothing is needed (a confirmation / \"Proceed\" / \"Code 2\", " +
+                  "the reader is only in Cc, an FYI, a forward for the record, already answered). " +
+                  "The reader is: " + Me.Name + " <" + string.Join(", ", Me.Addrs) + ">." + LearnedContext() + " " +
+                  "Answer ONLY compact JSON: {\"reason\":\"max 14 words, plain English\",\"rule\":\"a short reusable pattern, max 12 words\"}.";
+        var user = $"From: {h.FromName} <{h.FromAddr}>\nTo: {h.To}\nCc: {h.Cc}\nSubject: {h.Subject}\n\n{h.FirstLines(1500)}";
+        try
+        {
+            var raw = await Ai.Chat(sys, user, fast: true, json: true, ct: ct);
+            var o = JsonNode.Parse(raw) as JsonObject;
+            var reason = (o?["reason"]?.ToString() ?? "").Trim();
+            var rule = (o?["rule"]?.ToString() ?? "").Trim();
+            if (rule.Length > 0) Learn($"\"{Outstanding.NormSubject(h.Subject)}\" from {h.FromName} — {rule}");
+            return reason;
+        }
+        catch (Exception e) { Log.Warn("not my action explain", e.Message); return ""; }
+    }
+
+    /// <summary>Marks it done with the reason (Outlook untouched), learns the offline pattern now, and (if runAi) reads it with the AI to learn WHY.</summary>
     public static void Mark(MailHit h, bool runAi = true)
     {
         Outstanding.MarkHandled(h, true, "not my action");
         Work.LogMail(h, "🙅 Not my action");
-        if (runAi) _ = Task.Run(async () => { try { await Review(h); } catch { } });
+        // Learn immediately from the user's decision — works even with no AI or quota out.
+        var off = Likely(h);
+        if (off.Length > 0) Learn($"\"{Outstanding.NormSubject(h.Subject)}\" from {h.FromName} — {off}");
+        // Then read it carefully with the AI to learn the real reason (background; respects quota — just skips on failure).
+        if (runAi && Store.AiSeesFull) _ = Task.Run(async () => { try { await Explain(h); } catch { } });
     }
 }

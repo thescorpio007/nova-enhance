@@ -1773,7 +1773,7 @@ class AskForm : NovaForm
             : $"✓ “{h.Subject}” marked as handled — it won't show as waiting again (↩ Undo handled at the bottom).";
         try
         {
-            if (notMine) NotMine.Mark(h); else { Outstanding.MarkHandled(h, true); NovaEnhance.Work.LogMail(h, "✓ Handled"); }
+            if (notMine) { NotMine.Mark(h, false); ExplainNotMine(h); } else { Outstanding.MarkHandled(h, true); NovaEnhance.Work.LogMail(h, "✓ Handled"); }
             var i = list.Order.IndexOf(h);
             // Remove by Outlook entry id, not object identity: a background refresh may have rebuilt the list
             // with new MailHit instances, so Remove(h) would quietly miss and the card would stay on screen.
@@ -1788,6 +1788,19 @@ class AskForm : NovaForm
             info.Text = (notMine ? "🙅 Marked as not your action" : "✓ Marked as handled") +
                         " — press ⟳ Refresh if it's still in the list. (" + e.Message + ")";
         }
+    }
+
+    /// <summary>After "Not my action": read the email and show WHY it isn't the user's action, and let Nova learn it.</summary>
+    async void ExplainNotMine(MailHit h)
+    {
+        string reason = NotMine.Likely(h);                 // instant offline guess (no AI / quota)
+        if (Store.AiSeesFull)
+        {
+            try { BeginInvoke(() => { if (lastHandled == h) info.Text = $"🙅 “{h.Subject}” — ✦ Nova is reading it to learn why…"; }); } catch { }
+            try { var r = await NotMine.Explain(h); if (r.Length > 0) reason = r; } catch { }
+        }
+        if (reason.Length == 0 || lastHandled != h) return;
+        try { BeginInvoke(() => { if (lastHandled == h) info.Text = $"🙅 “{h.Subject}” — Nova learned: {reason}. It'll pre-flag similar ones next time. (↩ Undo below)"; }); } catch { }
     }
 
     void UndoHandled()
