@@ -304,17 +304,38 @@ static class TimeMs
 static class Startup
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    static string LnkPath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Nova Enhance.lnk");
 
     public static void Apply()
     {
+        // Start with Windows via a Startup-folder SHORTCUT, not the HKCU\Run key. Antivirus (Bitdefender's
+        // behaviour shield) blocks apps that write themselves into Run — that's what caused "RegSetValueEx code 5".
+        // A .lnk in the Startup folder is the gentle, allowed way to auto-start, so Nova installs/updates cleanly.
+        try
+        {
+            if (Store.Autostart)
+            {
+                var exe = Environment.ProcessPath;
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                dynamic sc = shell.CreateShortcut(LnkPath);
+                sc.TargetPath = exe;
+                sc.Arguments = "--tray";
+                sc.WorkingDirectory = System.IO.Path.GetDirectoryName(exe);
+                sc.Description = "Nova Enhance";
+                sc.Save();
+            }
+            else if (System.IO.File.Exists(LnkPath)) System.IO.File.Delete(LnkPath);
+        }
+        catch (Exception e) { Log.Error("autostart shortcut", e); }
+
+        // Remove any leftover Run-key value from older versions (ignore if the AV blocks the write — the shortcut covers it).
         try
         {
             using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true);
-            if (k == null) return;
-            if (Store.Autostart) k.SetValue("Nova Enhance", "\"" + Environment.ProcessPath + "\" --tray");
-            else k.DeleteValue("Nova Enhance", false);
+            if (k?.GetValue("Nova Enhance") != null) k.DeleteValue("Nova Enhance", false);
         }
-        catch (Exception e) { Log.Error("autostart", e); }
+        catch { }
     }
 }
 

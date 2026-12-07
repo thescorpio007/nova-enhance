@@ -15,9 +15,12 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
-    <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Folder deployment, NOT a compressed self-extracting single-file exe. A self-extracting single-file
+         .NET bundle is a top cause of antivirus false positives and on-access locks (it behaves like a packer
+         that unpacks native DLLs at runtime). Shipping loose files makes Nova look like an ordinary app, so it
+         installs and runs without the AV fighting it. The installer copies the whole folder. -->
+    <PublishSingleFile>false</PublishSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>none</DebugType>
     <Version>1.0.0</Version>
     <Product>Nova Enhance for Windows</Product>

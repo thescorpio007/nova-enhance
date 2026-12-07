@@ -44,26 +44,26 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+Name: "startup"; Description: "Start Nova automatically when Windows starts"; GroupDescription: "Startup:"
 
 [Files]
-Source: "{#SourceDir}\NovaEnhance.exe"; DestDir: "{app}"; Flags: ignoreversion
-; 🌐 Nova VPN engine: OpenConnect (LGPL, official release, unchanged; licence included)
-Source: "{#SourceDir}\openconnect\*"; DestDir: "{app}\openconnect"; Flags: ignoreversion recursesubdirs
+; The whole published app as loose files (no self-extracting single-file exe — that is what antivirus fights).
+; Includes NovaEnhance.exe, its runtime DLLs, and out\openconnect (the LGPL OpenConnect VPN engine, unchanged).
+; The two Office-tab DLLs are excluded here and copied after install (see [Code]) so an AV hold can't abort Setup.
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; Excludes: "NovaRibbon64.dll,NovaRibbon32.dll"
 ; ✦ The Nova tab for every Office program (Office loads its own copy per build, so these are never locked).
-; Copied in [Code] after the install: if an antivirus holds one, Setup still finishes (only the Office tab waits).
 Source: "{#SourceDir}\NovaRibbon64.dll"; Flags: dontcopy
 Source: "{#SourceDir}\NovaRibbon32.dll"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\Nova Enhance"; Filename: "{app}\NovaEnhance.exe"
 Name: "{autodesktop}\Nova Enhance"; Filename: "{app}\NovaEnhance.exe"; Tasks: desktopicon
+; Start with Windows via a Startup-folder shortcut, NOT the HKCU\Run key that antivirus blocks.
+Name: "{userstartup}\Nova Enhance"; Filename: "{app}\NovaEnhance.exe"; Parameters: "--tray"; Tasks: startup
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Nova Enhance"; ValueData: """{app}\NovaEnhance.exe"" --tray"; Flags: uninsdeletevalue
-
-Root: HKCU; Subkey: "Software\Classes\Directory\shell\NovaEnhance.Search"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\NovaEnhance.Search"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\Drive\shell\NovaEnhance.Search"; Flags: uninsdeletekey
+; No [Registry] section on purpose: the installer writes NOTHING to the registry, so there is nothing for an
+; antivirus to block mid-install (this is what caused "RegSetValueEx code 5"). Nova manages its own autostart
+; shortcut and context-menu entries at runtime; the context-menu keys are cleaned up on uninstall in [Code].
 
 [Run]
 Filename: "{app}\NovaEnhance.exe"; Description: "Start Nova Enhance"; Flags: nowait postinstall skipifsilent
@@ -117,4 +117,16 @@ var Code: Integer;
 begin
   Exec('taskkill.exe', '/F /IM NovaEnhance.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := True;
+end;
+
+// Clean up the right-click "Search with Nova" menu keys on uninstall (Nova creates them at runtime; the
+// installer writes no registry at all, so we remove them here instead of with [Registry] uninsdeletekey flags).
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Directory\shell\NovaEnhance.Search');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Directory\Background\shell\NovaEnhance.Search');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Drive\shell\NovaEnhance.Search');
+  end;
 end;
