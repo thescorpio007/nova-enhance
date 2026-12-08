@@ -20,8 +20,8 @@ static class Ai
     {
         new("gemini", "Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-lite", "https://aistudio.google.com/app/apikey"),
         // 🆓 Free, fast, no credit card — the automatic fallback when all your Gemini keys are busy.
-        new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "https://console.groq.com/keys"),
-        new("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free", "https://openrouter.ai/keys"),
+        new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "auto", "https://console.groq.com/keys"),
+        new("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "auto", "https://openrouter.ai/keys"),
         new("chatgpt", "ChatGPT", "openai", "https://api.openai.com/v1", "gpt-4o-mini", "https://platform.openai.com/api-keys"),
         new("claude", "Claude", "anthropic", "https://api.anthropic.com/v1", "claude-sonnet-5-5", "https://console.anthropic.com/settings/keys"),
         new("deepseek", "DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat", "https://platform.deepseek.com/api_keys"),
@@ -36,8 +36,8 @@ static class Ai
     public static string[] ModelChoices(string id) => id switch
     {
         "gemini" => new[] { "gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro" },
-        "groq" => new[] { "llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant", "qwen-2.5-32b" },
-        "openrouter" => new[] { "meta-llama/llama-3.3-70b-instruct:free", "deepseek/deepseek-chat-v3-0324:free", "google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free" },
+        "groq" => new[] { "llama-3.1-8b-instant", "openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile" },
+        "openrouter" => new[] { "meta-llama/llama-3.2-3b-instruct:free", "deepseek/deepseek-r1:free", "google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free" },
         "chatgpt" => new[] { "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1" },
         "claude" => new[] { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5" },
         "deepseek" => new[] { "deepseek-chat", "deepseek-reasoner" },
@@ -228,8 +228,8 @@ static class Ai
 
     public static readonly (string Name, string Url, string Model, string KeyUrl)[] ServerPresets =
     {
-        ("Groq (free, very fast)", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "https://console.groq.com/keys"),
-        ("OpenRouter (many models, one key)", "https://openrouter.ai/api/v1", "openrouter/auto", "https://openrouter.ai/keys"),
+        ("Groq (free, very fast)", "https://api.groq.com/openai/v1", "auto", "https://console.groq.com/keys"),
+        ("OpenRouter (many models, one key)", "https://openrouter.ai/api/v1", "auto", "https://openrouter.ai/keys"),
         ("Mistral", "https://api.mistral.ai/v1", "mistral-medium-latest", "https://console.mistral.ai/api-keys"),
         ("Together AI", "https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo", "https://api.together.ai/settings/api-keys"),
         ("Perplexity", "https://api.perplexity.ai", "sonar", "https://www.perplexity.ai/settings/api"),
@@ -270,6 +270,8 @@ static class Ai
     }
 
     class Busy : Exception { public Busy(string m) : base(m) { } }
+    class BadModel : AiException { public BadModel(string m) : base(m) { } }   // the model name is gone / not free → try another model
+    class NoNet : AiException { public NoNet(string m) : base(m) { } }         // no internet → stop, don't burn keys/models
 
     static DateTime quotaAt = DateTime.MinValue;
     /// <summary>💳 The AI key's quota was used up less than an hour ago: Nova searches without AI meanwhile.</summary>
@@ -345,7 +347,7 @@ static class Ai
             // Your AI is busy or out of quota → fall back to your other AIs (Groq/OpenRouter first), even if you
             // picked this one in the window: when it's fully busy you want an answer, not a wall. Zero-tap recovery.
             // (Turn off in Settings → ✦ Prompts if you ever want it to stop on your chosen AI only.)
-            if (Store.Str("win_ai_busy", "other") == "other" && Regex.IsMatch(e.Message, "busy|too long|429|503|500|overloaded|quota|rate", RegexOptions.IgnoreCase))
+            if (Store.Str("win_ai_busy", "other") == "other" && (e is BadModel || Regex.IsMatch(e.Message, "busy|too long|429|503|500|overloaded|quota|rate", RegexOptions.IgnoreCase)))
                 others.AddRange(WithKeys.Where(x => x.Id != first?.Id && !others.Contains(x)));
             foreach (var other in others)
             {
@@ -387,38 +389,94 @@ static class Ai
         // 🧠 Every AI task asks the brain: the rules that apply are added to its instructions.
         if (!AdminLock.InSandbox) system = (system ?? "") + Brain.Guide(system, user);   // 🔐 locked Enhance / PDF: never your Brain
         p ??= Active() ?? throw new AiException("No AI key yet — add one in Settings → AI & API keys");
-        var model = Store.Model(p.Id);
         bool cloud = p.Id is not ("local" or "server");
         var keys = cloud ? Keys(p.Id) : new List<string> { Store.Key(p.Id) is { Length: > 0 } lk ? lk : "nova" };
         if (cloud && keys.Count == 0) throw new AiException($"No {p.Label} key — add it in Settings → AI & API keys");
 
+        // 🤖 Which model(s) to try. Fixed model = just that one. Auto mode (free providers) = the free models the provider
+        // actually offers right now, discovered live from its /models list — so a renamed/retired model never breaks Nova.
+        var models = await ModelCandidates(p, keys.FirstOrDefault() ?? "", cloud, ct);
+
         Exception last = null;
-        // rotation A: use one key until its quota is spent OR the model is busy, then the next key of the SAME provider.
-        // With several keys we fail fast (one try each) and rotate instantly — a "busy" on one key often clears on another
-        // (keys can be in different Google projects). With a single key we retry a few times with a short backoff instead.
-        int perKey = (cloud && keys.Count > 1) ? 1 : 3;
-        for (int ki = 0; ki < keys.Count; ki++)
+        for (int mi = 0; mi < models.Count; mi++)
         {
-            if (cloud && KeySpent(p.Id, ki) && !AllKeysSpent(p.Id)) continue;   // skip a spent key while another is still fresh
-            bool quota = false, busyRot = false, hardStop = false;
-            for (int attempt = 0; attempt < perKey; attempt++)
-            {
-                try { var res = await Once(p, keys[ki], model, system, user, fast, json, ct); if (cloud) MarkKeyUsed(p.Id, ki); return res; }
-                catch (Quota e) { last = e; quota = true; break; }   // this key is out — rotate to the next key
-                catch (Busy e) { last = e; busyRot = true; if (perKey > 1 && attempt < perKey - 1) { await Task.Delay(1200 * (attempt + 1), ct); continue; } break; }
-                catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }
-                catch (HttpRequestException e) { last = new AiException("No connection — check the internet or VPN (" + e.Message + ")"); hardStop = true; break; }
-                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); busyRot = true; break; }
-            }
-            if (hardStop) break;                                        // no internet — no point burning the other keys
-            if (quota && cloud) { MarkKeySpent(p.Id, ki); continue; }   // spent → next key of the same provider
-            if (busyRot && cloud) continue;                             // busy / slow → try the NEXT key right away (transient; don't mark it spent)
-            break;                                                      // success already returned, or a hard error on the only key
+            try { var res = await TryModel(p, keys, models[mi], cloud, system, user, fast, json, ct); AutoModelOk(p, models[mi]); return res; }
+            catch (BadModel e) { last = e; AutoModelBad(p, models[mi]); continue; }     // model gone / not free → next model
+            catch (NoNet e) { last = e; break; }                                         // no internet → stop
+            catch (Quota e) { last = e; if (mi < models.Count - 1) continue; break; }     // all keys out of quota → another model may be free
+            catch (Busy e) { last = e; if (mi < models.Count - 1) continue; break; }      // model busy on every key → next model
         }
-        // every key tried: only when the whole provider is out of quota do other features fall back to local search for an hour
         if (cloud && AllKeysSpent(p.Id)) { quotaAt = DateTime.Now; last ??= new Quota($"💳 All {p.Label} keys are out of quota — Nova answers with its own search. Add another key, or try again later."); }
         throw last is AiException ? last : new AiException($"{p.Label} is busy right now — try again in a moment");
     }
+
+    /// <summary>Try one model across all the provider's keys (rotation A). Throws Quota / Busy / BadModel / NoNet for the caller.</summary>
+    static async Task<string> TryModel(Provider p, List<string> keys, string model, bool cloud, string system, string user, bool fast, bool json, CancellationToken ct)
+    {
+        Exception last = null;
+        int perKey = (cloud && keys.Count > 1) ? 1 : 3;   // several keys → one quick try each and rotate; one key → retry with backoff
+        bool anyBusy = false, anyQuota = false;
+        for (int ki = 0; ki < keys.Count; ki++)
+        {
+            if (cloud && KeySpent(p.Id, ki) && !AllKeysSpent(p.Id)) continue;   // skip a spent key while another is fresh
+            bool quota = false, busyRot = false;
+            for (int attempt = 0; attempt < perKey; attempt++)
+            {
+                try { var res = await Once(p, keys[ki], model, system, user, fast, json, ct); if (cloud) MarkKeyUsed(p.Id, ki); return res; }
+                catch (BadModel) { throw; }   // the model itself is gone — switch model, don't waste the other keys on it
+                catch (Quota e) { last = e; quota = true; anyQuota = true; break; }
+                catch (Busy e) { last = e; busyRot = true; anyBusy = true; if (perKey > 1 && attempt < perKey - 1) { await Task.Delay(1200 * (attempt + 1), ct); continue; } break; }
+                catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }
+                catch (HttpRequestException e) { throw new NoNet("No connection — check the internet or VPN (" + e.Message + ")"); }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); busyRot = true; anyBusy = true; break; }
+            }
+            if (quota && cloud) { MarkKeySpent(p.Id, ki); continue; }   // spent → next key
+            if (busyRot && cloud) continue;                             // busy → next key
+            break;
+        }
+        if (anyQuota && !anyBusy) throw (last as Quota) ?? new Quota($"All {p.Label} keys are out of quota");
+        if (anyBusy) throw new Busy(last?.Message ?? $"{p.Label} busy");
+        throw last ?? new AiException($"{p.Label} is busy right now");
+    }
+
+    // 🤖 Auto model: discover the free models a provider offers now and keep a short, ordered candidate list (cached ~20 min).
+    static readonly Dictionary<string, (DateTime At, List<string> List)> modelCache = new();
+
+    static async Task<List<string>> ModelCandidates(Provider p, string key, bool cloud, CancellationToken ct)
+    {
+        var resolved = Store.Model(p.Id);
+        bool auto = cloud && p.Api == "openai" && string.Equals(resolved, "auto", StringComparison.OrdinalIgnoreCase);
+        if (!auto) return new List<string> { resolved };
+
+        List<string> usable;
+        lock (keyLock) usable = modelCache.TryGetValue(p.Id, out var c) && (DateTime.Now - c.At).TotalMinutes < 20 ? c.List : null;
+        if (usable == null)
+        {
+            try { usable = FilterChat(p.Id, await Models(Url(p), key)); } catch { usable = new(); }
+            lock (keyLock) modelCache[p.Id] = (DateTime.Now, usable);
+        }
+        if (usable.Count == 0) return new List<string> { FallbackModel(p.Id) };   // couldn't list — use a known-good free model
+
+        var pri = ModelChoices(p.Id);
+        var ordered = pri.Where(m => usable.Any(u => u.Equals(m, StringComparison.OrdinalIgnoreCase)))
+                         .Concat(usable.Where(u => !pri.Any(m => m.Equals(u, StringComparison.OrdinalIgnoreCase))))
+                         .ToList();
+        var good = Store.Str("automodel_" + p.Id);   // the model that last worked — try it first
+        if (good.Length > 0) { ordered.RemoveAll(m => m.Equals(good, StringComparison.OrdinalIgnoreCase)); ordered.Insert(0, good); }
+        return ordered.Take(6).ToList();
+    }
+
+    static string FallbackModel(string id) => id switch { "groq" => "llama-3.1-8b-instant", "openrouter" => "meta-llama/llama-3.2-3b-instruct:free", _ => ById(id).DefaultModel };
+
+    static List<string> FilterChat(string id, List<string> all)
+    {
+        bool bad(string m) => Regex.IsMatch(m, "whisper|tts|embed|guard|rerank|moderation|audio|image|vision|speech", RegexOptions.IgnoreCase);
+        if (id == "openrouter") return all.Where(m => m.EndsWith(":free", StringComparison.OrdinalIgnoreCase) && !bad(m)).ToList();   // free models carry the :free suffix
+        return all.Where(m => !bad(m)).ToList();
+    }
+
+    static void AutoModelOk(Provider p, string model) { if (string.Equals(Store.Model(p.Id), "auto", StringComparison.OrdinalIgnoreCase)) Store.Set("automodel_" + p.Id, model); }
+    static void AutoModelBad(Provider p, string model) { if (string.Equals(Store.Str("automodel_" + p.Id), model, StringComparison.OrdinalIgnoreCase)) Store.Set("automodel_" + p.Id, ""); lock (keyLock) modelCache.Remove(p.Id); }
 
     static async Task<string> Once(Provider p, string key, string model, string system, string user, bool fast, bool json, CancellationToken ct)
     {
@@ -643,6 +701,9 @@ static class Ai
                 404 => " — the model name may be wrong (Settings → AI & API keys)",
                 _ => ""
             };
+            // Model gone / renamed / not free → tell the caller so Auto mode picks another model.
+            if (code == 404 || Regex.IsMatch(msg ?? "", "decommission|unavailable for free|does not exist|not a valid model|no such model|model.*not found", RegexOptions.IgnoreCase))
+                throw new BadModel($"{code} {msg}{hint}");
             throw new AiException($"{code} {msg}{hint}");
         }
         try { return JsonNode.Parse(text)?.AsObject() ?? new JsonObject(); }

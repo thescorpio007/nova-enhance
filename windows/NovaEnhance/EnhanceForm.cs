@@ -131,6 +131,14 @@ class EnhanceForm : NovaForm
         if (p == null) { m.Items.Add(new ToolStripMenuItem("Add an AI key first (⚙ → AI & API keys)") { Enabled = false }); return m; }
         var cur = Store.Model(p.Id);
         m.Items.Add(new ToolStripMenuItem($"Model for {p.Label}") { Enabled = false });
+        if (p.Api == "openai")
+        {
+            var autoLabel = (p.Id is "groq" or "openrouter") ? "⚡ Auto — pick a free, working model for me" : "⚡ Auto — pick a working model for me";
+            var ai = new ToolStripMenuItem(autoLabel) { Checked = string.Equals(cur, "auto", StringComparison.OrdinalIgnoreCase) };
+            ai.Click += (_, _) => { Store.SetModel(p.Id, "auto"); if (orig.Text.Trim().Length > 0) Run(Store.Mode); };
+            m.Items.Add(ai);
+            m.Items.Add(new ToolStripSeparator());
+        }
         var choices = Ai.ModelChoices(p.Id).ToList();
         if (!choices.Any(x => x.Equals(cur, StringComparison.OrdinalIgnoreCase))) choices.Insert(0, cur);
         foreach (var mdl in choices)
