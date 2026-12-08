@@ -195,7 +195,7 @@ class CompareActivity : BaseActivity() {
             append("Reply with JSON only: {\"scores\":[{\"n\":1,\"score\":8,\"why\":\"max 12 words\"}]}")
         }
         val r = runCatching {
-            Providers.chatSmart(p, store.key(p), judge, "You are a strict, fair evaluator. Reply with JSON only.",
+            Providers.chatSmart(p, store.keys(p), judge, "You are a strict, fair evaluator. Reply with JSON only.",
                 listOf(Msg("user", prompt))) { msg -> runOnUiThread { status.text = msg } }.text
         }
         var scored = false

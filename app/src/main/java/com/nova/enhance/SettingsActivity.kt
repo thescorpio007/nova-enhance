@@ -280,6 +280,11 @@ class SettingsActivity : BaseActivity() {
         for (p in Providers.all) root.addView(keyCard(p), Ui.lp(top = Ui.dp(this, 10)))
     }
 
+    private fun clip(): String {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        return cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+    }
+
     private fun keyCard(p: Provider): LinearLayout {
         val c = this
         val card = Ui.card(c)
@@ -290,17 +295,27 @@ class SettingsActivity : BaseActivity() {
         val status = Ui.text(c, statusLine(p), 13f, if (store.hasKey(p)) Ui.GOOD else Ui.MUTED)
         card.addView(status)
 
-        val box = Ui.input(c, "Paste API key", false).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(store.key(p))
+        // 🔑 One row per key (slots 1–5): a password box + 🔗 Get key + 📋 Paste. Nova rotates between them when one is busy.
+        val boxes = ArrayList<EditText>()
+        val slots = minOf(5, store.keys(p).size + 1)   // the keys you have, plus one empty slot to add another
+        for (slot in 1..slots) {
+            val box = Ui.input(c, if (slot == 1) "Paste API key" else "Key $slot (optional)", false).apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setText(store.keyAt(p, slot))
+            }
+            boxes.add(box)
+            val krow = Ui.row(c)
+            krow.addView(box, Ui.lp(0, weight = 1f, end = Ui.dp(c, 6)))
+            krow.addView(Ui.button(c, "🔗") { openUrl(p.keyPage) }, Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT, end = Ui.dp(c, 6)))
+            krow.addView(Ui.button(c, "📋") { val t = clip(); if (t.isNotBlank()) box.setText(t) else Ui.toast(c, "Clipboard is empty") }, Ui.lp(LinearLayout.LayoutParams.WRAP_CONTENT))
+            card.addView(krow, Ui.lp(top = Ui.dp(c, 8)))
         }
-        card.addView(box, Ui.lp(top = Ui.dp(c, 8)))
 
         val row = Ui.row(c)
-        row.addView(Ui.button(c, "Save & test", true) {
-            store.setKey(p, box.text.toString())
-            if (!store.hasKey(p)) { status.text = statusLine(p); status.setTextColor(Ui.MUTED); return@button }
-            status.text = "Checking key and choosing a model…"; status.setTextColor(Ui.MUTED)
+        row.addView(Ui.button(c, "Save all & test", true) {
+            for (slot in 1..slots) store.setKeyAt(p, slot, boxes[slot - 1].text.toString())
+            if (!store.hasKey(p)) { status.text = statusLine(p); status.setTextColor(Ui.MUTED); draw(); return@button }
+            status.text = "Checking keys and choosing a model…"; status.setTextColor(Ui.MUTED)
             Thread {
                 val r = runCatching {
                     val ids = Providers.listModels(p, store.key(p))
@@ -313,7 +328,8 @@ class SettingsActivity : BaseActivity() {
                     ErrorLog.add(c, "Save & test", p.label, store.model(p), (it as? AiException)?.code ?: 0, it.message ?: it.toString())
                 }
                 runOnUiThread {
-                    r.onSuccess { status.text = "✓ Connected · model $it"; status.setTextColor(Ui.GOOD) }
+                    val n = store.keys(p).size
+                    r.onSuccess { status.text = "✓ Connected · $n key${if (n == 1) "" else "s"} · model $it"; status.setTextColor(Ui.GOOD); draw() }
                         .onFailure { status.text = it.message ?: it.toString(); status.setTextColor(Ui.BAD) }
                 }
             }.start()

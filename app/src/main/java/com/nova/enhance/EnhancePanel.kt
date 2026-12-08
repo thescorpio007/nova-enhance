@@ -904,7 +904,7 @@ class EnhancePanel(
         t.busy = true; t.status = "Refining: $request…"; drawResult()
         Thread {
             val r = runCatching {
-                Providers.chatSmart(p, store.key(p), store.model(p), sys, history) { msg -> update { t.status = msg } }.text
+                Providers.chatSmart(p, store.keys(p), store.model(p), sys, history) { msg -> update { t.status = msg } }.text
             }
             r.onSuccess {
                 if (t.convId >= 0) { db.addMsg(t.convId, "user", request); db.addMsg(t.convId, "assistant", it) }

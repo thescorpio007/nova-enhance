@@ -70,7 +70,7 @@ class ChatActivity : BaseActivity() {
             val history = db.messages(conv.id)
             Thread {
                 val r = runCatching {
-                    Providers.chatSmart(p, store.key(p), store.model(p),
+                    Providers.chatSmart(p, store.keys(p), store.model(p),
                         if (conv.project == Db.ASK) Modes.askSystem(store) else Modes.system(store), history) { msg ->
                         runOnUiThread { Ui.toast(c, msg) }
                     }.text

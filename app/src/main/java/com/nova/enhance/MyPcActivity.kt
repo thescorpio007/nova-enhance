@@ -1493,7 +1493,7 @@ class MyPcActivity : BaseActivity() {
             val r = runCatching {
                 val sys = "You write a reply email for " + Profile.who(store) + ", in their own voice. Reply with the email text only (no subject line)." +
                     (if (style.isNotBlank()) "\nTheir writing style: $style" else "") + Profile.note(store) + PcLink.brainNote(c, h.body)
-                Providers.chatSmart(p, store.key(p), store.model(p), sys, listOf(Msg("user", "Email to answer:\nFrom: ${h.from}\nSubject: ${h.subject}\n\n${h.body.take(8000)}"))) { say(it) }.text
+                Providers.chatSmart(p, store.keys(p), store.model(p), sys, listOf(Msg("user", "Email to answer:\nFrom: ${h.from}\nSubject: ${h.subject}\n\n${h.body.take(8000)}"))) { say(it) }.text
             }
             main.post {
                 r.onSuccess { t ->

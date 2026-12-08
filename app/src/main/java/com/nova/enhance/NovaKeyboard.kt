@@ -385,7 +385,7 @@ class NovaKeyboard : InputMethodService() {
         val t0 = System.currentTimeMillis()
         Thread {
             val r = runCatching {
-                Providers.chatSmart(p, store.key(p), store.model(p), Modes.system(store, text) + (if (extra.isNotBlank()) " Also follow this instruction from the user: $extra" else ""),
+                Providers.chatSmart(p, store.keys(p), store.model(p), Modes.system(store, text) + (if (extra.isNotBlank()) " Also follow this instruction from the user: $extra" else ""),
                     listOf(Msg("user", Modes.firstMessage(mode, store.custom, text))), fast = modeId == "grammar") { msg -> say(msg) }.text
             }
             main.post {
@@ -447,7 +447,7 @@ class NovaKeyboard : InputMethodService() {
         say("⏳ Checking the sentence…", 0xFFB9B0FF.toInt())
         Thread {
             val r = runCatching {
-                Providers.chatSmart(p, store.key(p), store.model(p), Modes.system(store, sentence),
+                Providers.chatSmart(p, store.keys(p), store.model(p), Modes.system(store, sentence),
                     listOf(Msg("user", Modes.firstMessage(Modes.byId("grammar"), store.custom, sentence.trim()))), fast = true) { msg -> say(msg) }.text
             }
             main.post {

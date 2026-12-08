@@ -162,7 +162,7 @@ object Grammar {
         val sys = "You check ONE sentence for grammar mistakes only (not spelling, not style). Reply with JSON only: " +
             "{\"fix\":[{\"wrong\":\"exact words from the sentence\",\"right\":\"corrected words\"}]} — an empty list when it is correct." +
             Profile.note(store) + PcLink.brainNote(c, sentence)
-        val a = Providers.chatSmart(p, store.key(p), store.model(p), sys, listOf(Msg("user", sentence)), fast = true) { }.text
+        val a = Providers.chatSmart(p, store.keys(p), store.model(p), sys, listOf(Msg("user", sentence)), fast = true) { }.text
         val o = JSONObject(a.substring(a.indexOf('{').coerceAtLeast(0), a.lastIndexOf('}') + 1))
         val arr = o.optJSONArray("fix")
         if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->

@@ -9,14 +9,22 @@ class Store(c: Context) {
     val ctx: Context = c.applicationContext ?: c
     private val sp: SharedPreferences = c.getSharedPreferences("nova_enhance", Context.MODE_PRIVATE)
 
-    fun key(p: Provider): String = sp.getString("key_${p.id}", "")!!.trim()
-    fun setKey(p: Provider, v: String) = sp.edit().putString("key_${p.id}", v.trim()).apply()
+    // 🔑 Up to 5 keys per AI (slot 1 is "key_<id>", slots 2–5 are "key_<id>_N"). Nova rotates between them when one is busy.
+    fun keyAt(p: Provider, slot: Int): String =
+        (if (slot <= 1) sp.getString("key_${p.id}", "") else sp.getString("key_${p.id}_$slot", ""))!!.trim()
+    fun setKeyAt(p: Provider, slot: Int, v: String) =
+        sp.edit().putString(if (slot <= 1) "key_${p.id}" else "key_${p.id}_$slot", v.trim()).apply()
+    /** All the keys set for this AI, in order (slot 1 first). */
+    fun keys(p: Provider): List<String> = (1..5).map { keyAt(p, it) }.filter { it.isNotBlank() }
+    /** The first available key (so single-key callers keep working). */
+    fun key(p: Provider): String = keys(p).firstOrNull().orEmpty()
+    fun setKey(p: Provider, v: String) = setKeyAt(p, 1, v)
 
     fun model(p: Provider): String = sp.getString("model_${p.id}", "")!!.ifBlank { p.defaultModel }
     fun setModel(p: Provider, v: String) = sp.edit().putString("model_${p.id}", v.trim()).apply()
 
 
-    fun hasKey(p: Provider) = key(p).isNotBlank()
+    fun hasKey(p: Provider) = keys(p).isNotEmpty()
     fun keyed(): List<Provider> = Providers.all.filter { hasKey(it) }
 
     /** Selected AI on the enhance screen: a provider id, or "all". */

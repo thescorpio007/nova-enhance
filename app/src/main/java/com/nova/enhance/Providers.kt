@@ -154,6 +154,23 @@ object Providers {
         }
     }
 
+    /** Like chatSmart, but rotates across several keys of the same AI: a busy / no-connection error on one key tries the next. */
+    fun chatSmart(p: Provider, keys: List<String>, model: String, system: String, history: List<Msg>,
+                  fast: Boolean = false, status: (String) -> Unit): Answer {
+        if (keys.isEmpty()) throw AiException("No ${p.label} key — add one in Settings → AI & API keys")
+        if (keys.size == 1) return chatSmart(p, keys[0], model, system, history, fast, status)
+        var last: AiException? = null
+        for ((i, k) in keys.withIndex()) {
+            try { return chatSmart(p, k, model, system, history, fast, status) }
+            catch (e: AiException) {
+                last = e
+                if (e.code !in busyCodes && e.code != NO_CONNECTION) throw e   // real problem (bad key, model gone) → stop
+                if (i < keys.size - 1) status("${p.label} key ${i + 1} busy — trying key ${i + 2}…")
+            }
+        }
+        throw last ?: AiException("${p.label} is busy — try again in a moment")
+    }
+
     /** Other everyday models of the same AI, best first. */
     fun alternatives(p: Provider, ids: List<String>, exclude: String): List<String> {
         val skip = Regex(p.skip, RegexOption.IGNORE_CASE)
