@@ -17,6 +17,7 @@ class EnhanceForm : NovaForm
     readonly Button replaceBtn;
     readonly Dictionary<string, Button> modeBtns = new();
     CancellationTokenSource cts;
+    bool filling;   // true while FillAi() sets the AI box, so switching it programmatically doesn't trigger a re-run
 
     public EnhanceForm()
     {
@@ -33,8 +34,18 @@ class EnhanceForm : NovaForm
         var head = stack.Add(Th.Row(false));
         head.Controls.Add(Th.L("✦ Nova Enhance", 14, Th.Text, true));
         aiBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130, BackColor = Th.Card2, ForeColor = Th.Text, FlatStyle = FlatStyle.Flat, Font = Th.F(9.5f), Margin = new Padding(12, 4, 6, 0) };
-        aiBox.SelectedIndexChanged += (_, _) => { if (aiBox.SelectedItem is AiItem a) Store.Target = a.P.Id; };
+        // Switch the AI account/provider → re-enhance instantly (the very-fast way to get past a busy AI).
+        aiBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (aiBox.SelectedItem is not AiItem a) return;
+            Store.Target = a.P.Id;
+            if (!filling && orig.Text.Trim().Length > 0) Run(Store.Mode);
+        };
         head.Controls.Add(aiBox);
+        // ⚡ Flip the model fast (e.g. a different Gemini model when one is overloaded) → re-enhances right away.
+        var modelBtn = Th.B("⚡ model ▾", null);
+        modelBtn.Click += (_, _) => ModelMenu().Show(modelBtn, new Point(0, modelBtn.Height));
+        head.Controls.Add(modelBtn);
         head.Controls.Add(Th.B("⚙", () => Screens.Settings()));
         InitSide("enhance");
         head.Controls.Add(SideButton());
@@ -103,11 +114,39 @@ class EnhanceForm : NovaForm
 
     void FillAi()
     {
+        filling = true;
         aiBox.Items.Clear();
         foreach (var p in Ai.WithKeys) aiBox.Items.Add(new AiItem { P = p });
         var act = Ai.ForFeature("enhance");   // ⚙ AI for each feature
         for (int i = 0; i < aiBox.Items.Count; i++) if (((AiItem)aiBox.Items[i]).P.Id == act?.Id) aiBox.SelectedIndex = i;
         aiBox.Visible = aiBox.Items.Count > 0;
+        filling = false;
+    }
+
+    // ⚡ Quick model switch for the current AI — flip to another model and re-enhance at once.
+    ContextMenuStrip ModelMenu()
+    {
+        var m = new ContextMenuStrip { Font = Th.F(10) };
+        var p = (aiBox.SelectedItem as AiItem)?.P ?? Ai.Active();
+        if (p == null) { m.Items.Add(new ToolStripMenuItem("Add an AI key first (⚙ → AI & API keys)") { Enabled = false }); return m; }
+        var cur = Store.Model(p.Id);
+        m.Items.Add(new ToolStripMenuItem($"Model for {p.Label}") { Enabled = false });
+        var choices = Ai.ModelChoices(p.Id).ToList();
+        if (!choices.Any(x => x.Equals(cur, StringComparison.OrdinalIgnoreCase))) choices.Insert(0, cur);
+        foreach (var mdl in choices)
+        {
+            var it = new ToolStripMenuItem(mdl) { Checked = mdl.Equals(cur, StringComparison.OrdinalIgnoreCase) };
+            var v = mdl;
+            it.Click += (_, _) => { Store.SetModel(p.Id, v); if (orig.Text.Trim().Length > 0) Run(Store.Mode); };
+            m.Items.Add(it);
+        }
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("✎ Type a model…", null, (_, _) =>
+        {
+            var v = Prompt.Ask(this, "Model", $"Model name for {p.Label}:", cur);
+            if (!string.IsNullOrWhiteSpace(v)) { Store.SetModel(p.Id, v.Trim()); if (orig.Text.Trim().Length > 0) Run(Store.Mode); }
+        });
+        return m;
     }
 
     void DrawModes()
@@ -190,7 +229,8 @@ class EnhanceForm : NovaForm
         catch (Exception e)
         {
             if (my.IsCancellationRequested) return;
-            Status("⚠ " + e.Message, Th.Bad);
+            bool busy = System.Text.RegularExpressions.Regex.IsMatch(e.Message, "busy|quota|overload|429|503|rate", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            Status("⚠ " + e.Message + (busy ? "  —  tap ⚡ model ▾ or the AI box above to switch instantly" : ""), Th.Bad);
             Log.Error("enhance", e);
         }
     }

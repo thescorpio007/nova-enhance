@@ -29,6 +29,17 @@ static class Ai
 
     public static Provider ById(string id) => All.FirstOrDefault(p => p.Id == id) ?? All[0];
 
+    /// <summary>A few good models to flip between fast in the ✦ Enhance window when one is busy (you can still type any in Settings).</summary>
+    public static string[] ModelChoices(string id) => id switch
+    {
+        "gemini" => new[] { "gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro" },
+        "chatgpt" => new[] { "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1" },
+        "claude" => new[] { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5" },
+        "deepseek" => new[] { "deepseek-chat", "deepseek-reasoner" },
+        "grok" => new[] { "grok-3-mini", "grok-3" },
+        _ => new[] { Store.Model(id) }
+    };
+
     // ---------------------------------------------------------------- 💻 Local AI and 🌐 other servers (OpenAI-compatible)
     public static string LocalUrl { get => Store.Str("win_local_url", "http://localhost:1234/v1").TrimEnd('/'); set => Store.Set("win_local_url", value?.Trim().TrimEnd('/')); }
     public static string ServerUrl { get => Store.Str("win_server_url", "https://api.groq.com/openai/v1").TrimEnd('/'); set => Store.Set("win_server_url", value?.Trim().TrimEnd('/')); }
@@ -376,22 +387,27 @@ static class Ai
         if (cloud && keys.Count == 0) throw new AiException($"No {p.Label} key — add it in Settings → AI & API keys");
 
         Exception last = null;
-        // rotation A: use one key until its quota is spent, then the next key of the SAME provider.
+        // rotation A: use one key until its quota is spent OR the model is busy, then the next key of the SAME provider.
+        // With several keys we fail fast (one try each) and rotate instantly — a "busy" on one key often clears on another
+        // (keys can be in different Google projects). With a single key we retry a few times with a short backoff instead.
+        int perKey = (cloud && keys.Count > 1) ? 1 : 3;
         for (int ki = 0; ki < keys.Count; ki++)
         {
             if (cloud && KeySpent(p.Id, ki) && !AllKeysSpent(p.Id)) continue;   // skip a spent key while another is still fresh
-            bool quota = false;
-            for (int attempt = 0; attempt < 3; attempt++)
+            bool quota = false, busyRot = false, hardStop = false;
+            for (int attempt = 0; attempt < perKey; attempt++)
             {
                 try { var res = await Once(p, keys[ki], model, system, user, fast, json, ct); if (cloud) MarkKeyUsed(p.Id, ki); return res; }
                 catch (Quota e) { last = e; quota = true; break; }   // this key is out — rotate to the next key
-                catch (Busy e) { last = e; await Task.Delay(1500 * (attempt + 1), ct); }
+                catch (Busy e) { last = e; busyRot = true; if (perKey > 1 && attempt < perKey - 1) { await Task.Delay(1200 * (attempt + 1), ct); continue; } break; }
                 catch (HttpRequestException e) when (p.Id == "local") { throw new AiException($"The local AI is not running at {LocalUrl} — start the server in LM Studio (Developer → Start server) ({e.Message})"); }
-                catch (HttpRequestException e) { last = new AiException("No connection — check the internet or VPN (" + e.Message + ")"); await Task.Delay(1200, ct); }
-                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); }
+                catch (HttpRequestException e) { last = new AiException("No connection — check the internet or VPN (" + e.Message + ")"); hardStop = true; break; }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested) { last = new AiException($"{p.Label} took too long to answer"); busyRot = true; break; }
             }
-            if (quota && cloud) { MarkKeySpent(p.Id, ki); continue; }   // next key of the same provider
-            if (!quota) break;   // a non-quota failure after retries — stop
+            if (hardStop) break;                                        // no internet — no point burning the other keys
+            if (quota && cloud) { MarkKeySpent(p.Id, ki); continue; }   // spent → next key of the same provider
+            if (busyRot && cloud) continue;                             // busy / slow → try the NEXT key right away (transient; don't mark it spent)
+            break;                                                      // success already returned, or a hard error on the only key
         }
         // every key tried: only when the whole provider is out of quota do other features fall back to local search for an hour
         if (cloud && AllKeysSpent(p.Id)) { quotaAt = DateTime.Now; last ??= new Quota($"💳 All {p.Label} keys are out of quota — Nova answers with its own search. Add another key, or try again later."); }
