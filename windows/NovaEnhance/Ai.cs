@@ -18,7 +18,7 @@ static class Ai
 {
     public static readonly Provider[] All =
     {
-        new("gemini", "Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-lite", "https://aistudio.google.com/app/apikey"),
+        new("gemini", "Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta", "auto", "https://aistudio.google.com/app/apikey"),
         // 🆓 Free, fast, no credit card — the automatic fallback when all your Gemini keys are busy.
         new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "auto", "https://console.groq.com/keys"),
         new("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "auto", "https://openrouter.ai/keys"),
@@ -445,14 +445,15 @@ static class Ai
     static async Task<List<string>> ModelCandidates(Provider p, string key, bool cloud, CancellationToken ct)
     {
         var resolved = Store.Model(p.Id);
-        bool auto = cloud && p.Api == "openai" && string.Equals(resolved, "auto", StringComparison.OrdinalIgnoreCase);
+        bool isAuto = string.Equals(resolved, "auto", StringComparison.OrdinalIgnoreCase);
+        bool auto = isAuto && (p.Id == "gemini" || (cloud && p.Api == "openai"));
         if (!auto) return new List<string> { resolved };
 
         List<string> usable;
         lock (keyLock) usable = modelCache.TryGetValue(p.Id, out var c) && (DateTime.Now - c.At).TotalMinutes < 20 ? c.List : null;
         if (usable == null)
         {
-            try { usable = FilterChat(p.Id, await Models(Url(p), key)); } catch { usable = new(); }
+            try { usable = p.Id == "gemini" ? await GeminiModels(key) : FilterChat(p.Id, await Models(Url(p), key)); } catch { usable = new(); }
             lock (keyLock) modelCache[p.Id] = (DateTime.Now, usable);
         }
         if (usable.Count == 0) return new List<string> { FallbackModel(p.Id) };   // couldn't list — use a known-good free model
@@ -466,13 +467,33 @@ static class Ai
         return ordered.Take(6).ToList();
     }
 
-    static string FallbackModel(string id) => id switch { "groq" => "llama-3.1-8b-instant", "openrouter" => "meta-llama/llama-3.2-3b-instruct:free", _ => ById(id).DefaultModel };
+    static string FallbackModel(string id) => id switch { "groq" => "llama-3.1-8b-instant", "openrouter" => "meta-llama/llama-3.2-3b-instruct:free", "gemini" => "gemini-3.1-flash-lite", _ => ById(id).DefaultModel };
 
     static List<string> FilterChat(string id, List<string> all)
     {
         bool bad(string m) => Regex.IsMatch(m, "whisper|tts|embed|guard|rerank|moderation|audio|image|vision|speech", RegexOptions.IgnoreCase);
         if (id == "openrouter") return all.Where(m => m.EndsWith(":free", StringComparison.OrdinalIgnoreCase) && !bad(m)).ToList();   // free models carry the :free suffix
         return all.Where(m => !bad(m)).ToList();
+    }
+
+    /// <summary>The Gemini chat models this key can use now (GET /models?key=), fast/free ones kept — for Auto mode.</summary>
+    static async Task<List<string>> GeminiModels(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return new();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{ById("gemini").BaseUrl}/models?key={key}");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var res = await Http.SendAsync(req, cts.Token);
+        var j = JsonNode.Parse(await res.Content.ReadAsStringAsync(cts.Token));
+        var outl = new List<string>();
+        foreach (var m in (j?["models"] as JsonArray ?? new()))
+        {
+            var name = (m?["name"]?.ToString() ?? "").Replace("models/", "");
+            var methods = (m?["supportedGenerationMethods"] as JsonArray)?.Select(x => x?.ToString() ?? "") ?? Enumerable.Empty<string>();
+            if (name.Contains("gemini", StringComparison.OrdinalIgnoreCase) && methods.Contains("generateContent")
+                && !Regex.IsMatch(name, "embedding|aqa|imagen|vision|tts|image|learnlm|exp-|thinking", RegexOptions.IgnoreCase))
+                outl.Add(name);
+        }
+        return outl;
     }
 
     static void AutoModelOk(Provider p, string model) { if (string.Equals(Store.Model(p.Id), "auto", StringComparison.OrdinalIgnoreCase)) Store.Set("automodel_" + p.Id, model); }
@@ -521,6 +542,15 @@ static class Ai
     }
 
     /// <summary>Gemini, with thinking off for speed when the model allows it (same ladder as the phone).</summary>
+    /// <summary>A concrete Gemini model for the direct vision/voice calls (resolves "auto" → the last good one, else fast flash-lite).</summary>
+    static string GeminiModel()
+    {
+        var m = Store.Model("gemini");
+        if (!string.Equals(m, "auto", StringComparison.OrdinalIgnoreCase)) return m;
+        var good = Store.Str("automodel_gemini");
+        return good.Length > 0 ? good : "gemini-3.1-flash-lite";
+    }
+
     static async Task<string> GeminiText(string key, string model, JsonObject body, bool fast, bool json, CancellationToken ct)
     {
         var url = $"{ById("gemini").BaseUrl}/models/{model}:generateContent";
@@ -566,7 +596,7 @@ static class Ai
                     new JsonObject { ["text"] = "Transcribe this recording exactly, in the language spoken (English, Arabic or French). Reply with the words only." })
             })
         };
-        return (await GeminiText(key, Store.Model("gemini"), body, true, false, ct)).Trim();
+        return (await GeminiText(key, GeminiModel(), body, true, false, ct)).Trim();
     }
 
     /// <summary>
@@ -664,7 +694,7 @@ static class Ai
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            try { return (await GeminiText(key, Store.Model("gemini"), body, true, false, ct)).Trim(); }
+            try { return (await GeminiText(key, GeminiModel(), body, true, false, ct)).Trim(); }
             catch (Busy e) { last = e; await Task.Delay(2000 * (attempt + 1), ct); }
         }
         throw new AiException("Gemini is busy — try again later (" + last?.Message + ")");
