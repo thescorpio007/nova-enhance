@@ -167,6 +167,11 @@
         </service>
         <activity android:name=".QrScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <provider android:name=".PcFiles" android:authorities="com.nova.enhance.pcfiles" android:exported="false" android:grantUriPermissions="true" />
+        <!-- 📷 Card scan: hands the camera app a private cache file to write the photo into. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="com.nova.enhance.fileprovider"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
         <service android:name=".PcSyncJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- ✍ Nova as the phone's spell checker: red = spelling, blue = grammar (your AI); your words never marked -->

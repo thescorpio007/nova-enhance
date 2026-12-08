@@ -12,11 +12,17 @@ import android.os.PersistableBundle
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.autofill.AutofillManager
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.text.InputType
+import androidx.core.content.FileProvider
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.EditText
@@ -41,6 +47,8 @@ import android.widget.Toast
 class VaultActivity : Activity() {
 
     private val REQ_CRED = 7701
+    private val REQ_SCAN = 7704
+    private var scanUri: Uri? = null
     private lateinit var root: LinearLayout
     private var fromSettings = false
     private val revealed = HashSet<String>()           // "cardId|SLOT" revealed this session
@@ -103,6 +111,10 @@ class VaultActivity : Activity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SCAN) {
+            if (resultCode == Activity.RESULT_OK && scanUri != null) ocrCard(scanUri!!) else showAddForm()
+            return
+        }
         if (requestCode == REQ_CRED) {
             val ok = afterAuth; val fail = onAuthFail; afterAuth = null; onAuthFail = null
             if (resultCode == Activity.RESULT_OK) ok?.invoke() else fail?.invoke()
@@ -147,10 +159,8 @@ class VaultActivity : Activity() {
 
         // add buttons
         val addRow = Ui.row(this)
-        addRow.addView(dashBtn("📷 Scan a card") {
-            Toast.makeText(this, "Camera scanning arrives in the next build. For now, add it by typing below.", Toast.LENGTH_LONG).show()
-            showAddForm()
-        }, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f).apply { marginEnd = Ui.dp(this@VaultActivity, 8) })
+        addRow.addView(dashBtn("📷 Scan a card") { scanCard() },
+            LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f).apply { marginEnd = Ui.dp(this@VaultActivity, 8) })
         addRow.addView(dashBtn("⌨ Type a card") { showAddForm() },
             LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         root.addView(addRow, Ui.lp(top = Ui.dp(this, 14)))
@@ -305,16 +315,74 @@ class VaultActivity : Activity() {
 
     // ---------------------------------------------------------------- add-by-typing form
 
-    private fun showAddForm() {
+    // ---------------------------------------------------------------- 📷 scan a card by camera (on-device OCR)
+
+    private fun scanCard() {
+        try {
+            val f = File(cacheDir, "card_scan.jpg")
+            if (f.exists()) f.delete()
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            scanUri = uri
+            val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            if (i.resolveActivity(packageManager) != null) startActivityForResult(i, REQ_SCAN)
+            else { Toast.makeText(this, "No camera app found — type the card instead.", Toast.LENGTH_LONG).show(); showAddForm() }
+        } catch (e: Exception) {
+            ErrorLog.add(this, "vault/scan", message = e.javaClass.simpleName + ": " + (e.message ?: ""))
+            Toast.makeText(this, "Couldn't open the camera — type the card instead.", Toast.LENGTH_LONG).show(); showAddForm()
+        }
+    }
+
+    private fun ocrCard(uri: Uri) {
+        Toast.makeText(this, "Reading the card…", Toast.LENGTH_SHORT).show()
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image)
+                .addOnSuccessListener { vt ->
+                    val (num, exp, name) = parseCard(vt.text)
+                    try { File(cacheDir, "card_scan.jpg").delete() } catch (_: Exception) {}
+                    runOnUiThread {
+                        showAddForm(num, exp, name)
+                        if (num.isBlank()) Toast.makeText(this, "Couldn't read the number clearly — check and complete it.", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(this, "Scanned — check the details, add the CVV, and Save.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .addOnFailureListener { runOnUiThread { Toast.makeText(this, "Couldn't read the card — type it instead.", Toast.LENGTH_LONG).show(); showAddForm() } }
+        } catch (e: Exception) {
+            ErrorLog.add(this, "vault/ocr", message = e.javaClass.simpleName + ": " + (e.message ?: ""))
+            showAddForm()
+        }
+    }
+
+    /** Pull a card number (Luhn-checked), expiry and cardholder name out of the recognized text. */
+    private fun parseCard(text: String): Triple<String, String, String> {
+        val num = Regex("(?:\\d[ -]?){13,19}").findAll(text).map { it.value.filter(Char::isDigit) }
+            .filter { it.length in 13..19 && luhn(it) }.firstOrNull() ?: ""
+        val exp = Regex("(0[1-9]|1[0-2])\\s*/\\s*(\\d{2})").find(text)?.let { it.groupValues[1] + "/" + it.groupValues[2] } ?: ""
+        val name = text.lines().map { it.trim() }.firstOrNull { line ->
+            Regex("^[A-Z][A-Za-z.'-]+( [A-Z][A-Za-z.'-]+){1,3}$").matches(line) &&
+                !Regex("valid|thru|bank|card|visa|master|debit|credit|member|expir|good|platinum|gold|world|signature|electron|maestro", RegexOption.IGNORE_CASE).containsMatchIn(line)
+        } ?: ""
+        return Triple(num, exp, name)
+    }
+
+    private fun luhn(s: String): Boolean {
+        var sum = 0; var alt = false
+        for (i in s.length - 1 downTo 0) { var d = s[i] - '0'; if (alt) { d *= 2; if (d > 9) d -= 9 }; sum += d; alt = !alt }
+        return sum % 10 == 0
+    }
+
+    private fun showAddForm(prefNumber: String = "", prefExpiry: String = "", prefName: String = "") {
         root.removeAllViews()
         root.addView(Ui.text(this, "⌨ Add a card", 17f, Ui.TEXT, true))
         root.addView(Ui.text(this, "Saved encrypted on this phone only. Never backed up.", 12f, Ui.MUTED),
             Ui.lp(top = Ui.dp(this, 4)))
 
         val label = field("Label (e.g. Emirates NBD · Visa)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-        val number = field("Card number", InputType.TYPE_CLASS_NUMBER)
-        val expiry = field("Expiry MM/YY", InputType.TYPE_CLASS_DATETIME)
-        val name = field("Cardholder name", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val number = field("Card number", InputType.TYPE_CLASS_NUMBER).apply { if (prefNumber.isNotBlank()) setText(prefNumber) }
+        val expiry = field("Expiry MM/YY", InputType.TYPE_CLASS_DATETIME).apply { if (prefExpiry.isNotBlank()) setText(prefExpiry) }
+        val name = field("Cardholder name", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply { if (prefName.isNotBlank()) setText(prefName) }
         val cvv = field("CVV (saved under the lock)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         listOf(label, number, expiry, name, cvv).forEach { root.addView(it, Ui.lp(top = Ui.dp(this, 10))) }
 

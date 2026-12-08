@@ -82,4 +82,7 @@ dependencies {
     // 🖧 reading office server files (Windows file sharing, read-only) — SMBJ · Apache 2.0, with Bouncy Castle for its sign-in
     implementation("com.hierynomus:smbj:0.13.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    // 📷 Scan a card by camera — on-device text recognition (Apache 2.0), no network, works offline.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("androidx.core:core:1.13.1")   // FileProvider for the camera capture
 }
