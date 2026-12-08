@@ -34,6 +34,15 @@ object Providers {
         Provider("gemini", "Gemini", Api.GEMINI, "https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-lite",
             "https://aistudio.google.com/app/apikey", "https://gemini.google.com/app",
             listOf("^gemini-3\\.1-flash-lite$", "^gemini-[0-9.]+-flash$", "^gemini-[0-9.]+-pro$", "^gemini-[0-9.]+-flash", "^gemini-")),
+        // 🆓 Free, fast, no credit card — the automatic fallback when Gemini is busy. Auto-pick a free, working model.
+        Provider("groq", "Groq", Api.OPENAI_COMPAT, "https://api.groq.com/openai/v1", "llama-3.1-8b-instant",
+            "https://console.groq.com/keys", "https://groq.com/",
+            listOf("^llama-3\\.1-8b-instant$", "^openai/gpt-oss-20b$", "^openai/gpt-oss-120b$", "^llama-3\\.3-70b-versatile$", "^llama-", "^qwen", "^openai/")),
+        Provider("openrouter", "OpenRouter", Api.OPENAI_COMPAT, "https://openrouter.ai/api/v1", "meta-llama/llama-3.2-3b-instruct:free",
+            "https://openrouter.ai/keys", "https://openrouter.ai/chat",
+            // Prefer FREE models only (the ":free" slugs), small/fast first — pickModel/alternatives choose from these.
+            listOf("3b-instruct:free$", "8b-instruct:free$", "deepseek.*:free$", "llama.*:free$", ":free$"),
+            skip = "audio|realtime|transcri|tts|image|embed|search|moderation|dall|whisper|omni-mod|computer|live|guard|rerank|video"),
         Provider("chatgpt", "ChatGPT", Api.OPENAI_COMPAT, "https://api.openai.com/v1", "gpt-4o-mini",
             "https://platform.openai.com/api-keys", "https://chatgpt.com/",
             listOf("^gpt-5(\\.\\d+)?-mini$", "^gpt-5(\\.\\d+)?$", "^gpt-4\\.1-mini$", "^gpt-4o-mini$", "^gpt-")),
@@ -149,7 +158,8 @@ object Providers {
     fun alternatives(p: Provider, ids: List<String>, exclude: String): List<String> {
         val skip = Regex(p.skip, RegexOption.IGNORE_CASE)
         val dated = Regex("-\\d{4}-\\d{2}-\\d{2}$")
-        val usable = ids.filter { it != exclude && !skip.containsMatchIn(it) && !dated.containsMatchIn(it) }
+        var usable = ids.filter { it != exclude && !skip.containsMatchIn(it) && !dated.containsMatchIn(it) }
+        if (p.id == "openrouter") usable = usable.filter { it.endsWith(":free") }.ifEmpty { usable }   // never a paid model
         val out = LinkedHashSet<String>()
         for (pat in p.prefer) {
             val re = Regex(pat)
@@ -255,8 +265,9 @@ object Providers {
     /** Choose the best everyday model from what the account offers. */
     fun pickModel(p: Provider, ids: List<String>): String {
         val skip = Regex(p.skip, RegexOption.IGNORE_CASE)
-        val usable = ids.filter { !skip.containsMatchIn(it) && !Regex("-\\d{4}-\\d{2}-\\d{2}$").containsMatchIn(it) }
+        var usable = ids.filter { !skip.containsMatchIn(it) && !Regex("-\\d{4}-\\d{2}-\\d{2}$").containsMatchIn(it) }
             .ifEmpty { ids.filter { !skip.containsMatchIn(it) } }
+        if (p.id == "openrouter") usable = usable.filter { it.endsWith(":free") }.ifEmpty { usable }   // never a paid model
         for (pat in p.prefer) {
             val re = Regex(pat)
             val hit = usable.filter { re.containsMatchIn(it) }.sortedDescending()
