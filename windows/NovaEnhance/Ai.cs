@@ -19,6 +19,9 @@ static class Ai
     public static readonly Provider[] All =
     {
         new("gemini", "Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-lite", "https://aistudio.google.com/app/apikey"),
+        // 🆓 Free, fast, no credit card — the automatic fallback when all your Gemini keys are busy.
+        new("groq", "Groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "https://console.groq.com/keys"),
+        new("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free", "https://openrouter.ai/keys"),
         new("chatgpt", "ChatGPT", "openai", "https://api.openai.com/v1", "gpt-4o-mini", "https://platform.openai.com/api-keys"),
         new("claude", "Claude", "anthropic", "https://api.anthropic.com/v1", "claude-sonnet-5-5", "https://console.anthropic.com/settings/keys"),
         new("deepseek", "DeepSeek", "openai", "https://api.deepseek.com", "deepseek-chat", "https://platform.deepseek.com/api_keys"),
@@ -33,6 +36,8 @@ static class Ai
     public static string[] ModelChoices(string id) => id switch
     {
         "gemini" => new[] { "gemini-3.1-flash-lite", "gemini-3.1-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro" },
+        "groq" => new[] { "llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant", "qwen-2.5-32b" },
+        "openrouter" => new[] { "meta-llama/llama-3.3-70b-instruct:free", "deepseek/deepseek-chat-v3-0324:free", "google/gemini-2.0-flash-exp:free", "qwen/qwen-2.5-72b-instruct:free" },
         "chatgpt" => new[] { "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1" },
         "claude" => new[] { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5" },
         "deepseek" => new[] { "deepseek-chat", "deepseek-reasoner" },
@@ -319,7 +324,6 @@ static class Ai
     {
         // ⚙ The feature's own AI (Settings → AI & API keys → AI for each feature), unless you picked one in the window.
         var first = Pick(p, out var note);
-        bool callerFixed = p != null && first == p;
         using var busy = global::NovaEnhance.Busy.Begin("Waiting for the AI (" + (LabelOf(first) ?? "AI") + ")", true);   // ● ● ● tray dot + “still working, not stuck”
         try { var r0 = await ChatOne(system, user, fast, json, first, ct); LastBy = LabelOf(first); LastNote = note; return r0; }
         catch (AiException e) when (!ct.IsCancellationRequested)
@@ -338,8 +342,10 @@ static class Ai
                 { if (down) throw new AiException("LM Studio is closed, and this question holds private words (bank, password…) so Nova kept it on this PC — start LM Studio (Developer → Start server) and ask again"); }
                 else if (CloudBackup() is { } cloud) others.Add(cloud);
             }
-            // Your AI is busy? Settings → ✦ Prompts: use my other AI key.
-            if (!callerFixed && Store.Str("win_ai_busy", "other") == "other" && Regex.IsMatch(e.Message, "busy|too long|429|503|500|overloaded|quota|rate", RegexOptions.IgnoreCase))
+            // Your AI is busy or out of quota → fall back to your other AIs (Groq/OpenRouter first), even if you
+            // picked this one in the window: when it's fully busy you want an answer, not a wall. Zero-tap recovery.
+            // (Turn off in Settings → ✦ Prompts if you ever want it to stop on your chosen AI only.)
+            if (Store.Str("win_ai_busy", "other") == "other" && Regex.IsMatch(e.Message, "busy|too long|429|503|500|overloaded|quota|rate", RegexOptions.IgnoreCase))
                 others.AddRange(WithKeys.Where(x => x.Id != first?.Id && !others.Contains(x)));
             foreach (var other in others)
             {
