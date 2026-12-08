@@ -44,6 +44,8 @@ static class PhoneLink
     public static bool Send(string part) => Store.Bool("win_pl_send_" + part, true);
     public static void SetSend(string part, bool v) => Store.SetBool("win_pl_send_" + part, v);
     public static string PhoneName { get => Store.Str("win_pl_phone", ""); set => Store.Set("win_pl_phone", value); }
+    /// <summary>🔑 Send my AI keys to the phone too (off by default — keys normally stay on the PC). Sealed with the phone's pairing key.</summary>
+    public static bool SendKeys { get => Store.Bool("win_pl_send_keys", false); set => Store.SetBool("win_pl_send_keys", value); }
 
     public static byte[] Key
     {
@@ -509,6 +511,21 @@ static class PhoneLink
         try { o["guide"] = NovaEnhance.Brain.ForPhone(); o["settings"] = NovaEnhance.Brain.AllSettings(); o["brainView"] = NovaEnhance.Brain.ViewForPhone(); } catch { }
         try { o["track"] = Tracker.ForPhone(); } catch { }
         try { o["logprefs"] = LogPrefs.Get(); } catch { }   // ✎ My log settings (hidden projects / types, your types, discipline groups, periods)   // 🧩 the field pack: what the log tracks, who is “us”   // 🧠 the same Nova Brain rules on the phone
+        // 🔑 Send the AI keys to the phone too (only if you turned it on) — the whole bundle is sealed with the phone's pairing key.
+        try
+        {
+            if (SendKeys)
+            {
+                var keys = new JsonObject();
+                foreach (var p in Ai.All.Where(x => x.Id is not ("local" or "server")))
+                {
+                    var ks = Ai.Keys(p.Id);
+                    if (ks.Count > 0) keys[p.Id] = new JsonArray(ks.Select(k => (JsonNode)k).ToArray());
+                }
+                if (keys.Count > 0) o["ai_keys"] = keys;
+            }
+        }
+        catch { }
         var text = o.ToJsonString();
         var h = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(text)));
         if (h == s.BrainHash) return;

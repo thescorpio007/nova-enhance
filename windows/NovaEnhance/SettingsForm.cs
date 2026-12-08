@@ -2143,6 +2143,7 @@ partial class SettingsForm : NovaForm
     {
         Note("Your phone gets Nova's data from this PC — every email with full text (all periods), attachment text, brief, email projects, project-file catalogue, ⭐ starred items, rules, prompts, profile, vocabulary and My Work — encrypted with the key in the QR code. 🔒 Private folders and files (wallet, password, bank…) never leave this PC.");
         page.Add(Th.Check("📱 Link my phone (prepare and send the data)", PhoneLink.On, v => PhoneLink.On = v));
+        page.Add(Th.Check("🔑 Send my AI keys to the phone too — so the phone has your Gemini / Groq / OpenRouter keys without re-typing (sealed with the phone's key)", PhoneLink.SendKeys, v => PhoneLink.SendKeys = v));
 
         page.Add(Th.Section("Pair your phone"));
         var pr = page.Add(Th.Row(false));

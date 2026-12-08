@@ -276,7 +276,13 @@ class SettingsActivity : BaseActivity() {
 
     private fun aiSection() {
         header("AI & API keys", "The main engine. Answers are saved in the app's \"${Db.PROJECT}\" project, " +
-            "one thread per AI. Keys stay on this phone and are only sent to their own AI.")
+            "one thread per AI. Add several keys per AI — Nova rotates between them when one is busy.")
+        PcLink.keysNote(this).takeIf { it.isNotBlank() }?.let { root.addView(Ui.text(this, it, 12f, Ui.GOOD), Ui.lp(top = Ui.dp(this, 6))) }
+        if (PcLink.paired(this)) root.addView(Ui.button(this, "⬇  Get my keys from PC") {
+            val n = PcLink.applyKeys(this)
+            Ui.toast(this, if (n > 0) "🔑 $n key(s) added from your PC" else "No new keys yet — on the PC: Settings → 📱 Phone link → turn on \"Send my AI keys\", then update the phone.")
+            draw()
+        }, Ui.lp(top = Ui.dp(this, 8)))
         for (p in Providers.all) root.addView(keyCard(p), Ui.lp(top = Ui.dp(this, 10)))
     }
 

@@ -285,6 +285,7 @@ object PcLink {
                     else -> "📥 $pct% of the copy · $left file(s) left — continues by itself"
                 }).apply()
             if (left > 0 && (base != null || drive != null)) scheduleSoon(c)
+            try { applyKeys(c) } catch (_: Exception) { }   // 🔑 take any AI keys the PC sent
             return "✓ $copied file(s) copied via $way" + (if (left > 0) " · $pct% done, $left left" else " · complete")
         } catch (e: Exception) {
             sp(c).edit().putString("last_note", "⚠ " + (e.message ?: "failed")).apply()
@@ -536,6 +537,24 @@ object PcLink {
 
     /** 🧠 A [name = value] setting of the Nova Brain on the PC (e.g. overdue.WIR), or [def]. */
     fun setting(c: Context, name: String, def: String): String = brain(c)?.optJSONObject("settings")?.optString(name.lowercase())?.takeIf { it.isNotBlank() } ?: def
+
+    /** 🔑 Merge any AI keys the PC sent (ai_keys in the sealed bundle) into this phone's key slots — adds any it doesn't already have. */
+    fun applyKeys(c: Context): Int {
+        val keysObj = brain(c)?.optJSONObject("ai_keys") ?: return 0
+        val store = Store(c)
+        var added = 0
+        for (p in Providers.all) {
+            val arr = keysObj.optJSONArray(p.id) ?: continue
+            for (i in 0 until arr.length()) {
+                val k = arr.optString(i).trim()
+                val cur = store.keys(p)
+                if (k.isNotBlank() && !cur.contains(k) && cur.size < 5) { store.setKeyAt(p, cur.size + 1, k); added++ }
+            }
+        }
+        if (added > 0) sp(c).edit().putString("keys_note", "🔑 $added AI key(s) received from your PC").apply()
+        return added
+    }
+    fun keysNote(c: Context): String = sp(c).getString("keys_note", "").orEmpty()
     fun settingList(c: Context, name: String, def: String): List<String> = setting(c, name, def).split(',', ';', '|').map { it.trim() }.filter { it.isNotEmpty() }
 
     /** 🧠 Nova Brain: the user's own rules (same as the PC) for the sections that apply to this task. */
