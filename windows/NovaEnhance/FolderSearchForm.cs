@@ -440,6 +440,7 @@ class FolderSearchForm : NovaForm
             5 => sortDesc ? q.OrderByDescending(h => h.Size) : q.OrderBy(h => h.Size),
             _ => q
         };
+        q = q.OrderByDescending(h => h.NameHit);   // 📄 files whose NAME matches (like Explorer) come first
         filesList.BeginUpdate();
         filesList.Items.Clear();
         foreach (var h in q.Take(MaxRows))
@@ -447,7 +448,7 @@ class FolderSearchForm : NovaForm
             var rel = h.Folder.StartsWith(h.Root, StringComparison.OrdinalIgnoreCase) ? "." + h.Folder[h.Root.Length..] : h.Folder;
             var it = new ListViewItem(new[]
             {
-                $"{KindIcon(h.Kind)} {h.Name}", FileType.Of(h.Path), h.Hits.ToString("N0"), rel.Length <= 1 ? "." : rel,
+                $"{(h.NameHit ? "📄 " : "")}{KindIcon(h.Kind)} {h.Name}", FileType.Of(h.Path), h.Hits.ToString("N0"), rel.Length <= 1 ? "." : rel,
                 h.Mtime > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(h.Mtime).LocalDateTime.ToString("dd MMM yyyy") : "", FmtSize(h.Size)
             }) { Tag = h };
             filesList.Items.Add(it);
@@ -695,6 +696,7 @@ class FolderSearchForm : NovaForm
             var idx = f.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase);
             var nh = new FileHit
             {
+                NameHit = true,
                 Path = f.Path, Root = root, Kind = FileKinds.KindOf(Path.GetExtension(f.Path).ToLowerInvariant()), Size = f.Size,
                 Mtime = f.Modified > DateTime.MinValue ? new DateTimeOffset(f.Modified.ToUniversalTime()).ToUnixTimeMilliseconds() : 0
             };
@@ -793,10 +795,16 @@ class FolderSearchForm : NovaForm
             bar.Visible = false;
             stopBtn.Enabled = pauseBtn.Enabled = false;
             var cancelled = cts?.IsCancellationRequested == true;
+            int nameN = all.Count(h => h.NameHit);
+            var qq = query.Text.Trim();
+            bool codeLike = qq.Length > 0 && !qq.Contains(' ') && System.Text.RegularExpressions.Regex.IsMatch(qq, @"[-_/0-9]");
+            // ⚠ The query looks like a file code, nothing is NAMED that, but it's written INSIDE some files → say so, so it's not mistaken for the wrong file.
+            string headsUp = (!cancelled && all.Count > 0 && nameN == 0 && codeLike)
+                ? $"   ·   ⚠ No file is named “{qq}” — it's written inside these {all.Count:N0} file(s)" : "";
             status.Text = pg.Phase.StartsWith("⚠") ? pg.Phase :
-                (cancelled ? "■ Stopped · " : "✓ ") + (all.Count == 0 ? $"Not found in {pg.Files:N0} files" : $"Found in {all.Count:N0} file{(all.Count == 1 ? "" : "s")} ({hitsN:N0} hits)") +
+                (cancelled ? "■ Stopped · " : "✓ ") + (all.Count == 0 ? $"Not found in {pg.Files:N0} files" : $"Found in {all.Count:N0} file{(all.Count == 1 ? "" : "s")} ({hitsN:N0} hits)" + (nameN > 0 ? $" · 📄 {nameN:N0} by name" : "")) +
                 $" · {pg.Seconds:0.0} s" + (pg.Read > 0 ? $" · {pg.Read:N0} new or changed files read and remembered — next search here is instant" : "") +
-                (all.Count > MaxRows ? $" · showing {MaxRows:N0} files, ⇩ Export for all" : "");
+                (all.Count > MaxRows ? $" · showing {MaxRows:N0} files, ⇩ Export for all" : "") + headsUp;
             if (!cancelled) OfferVision(lastRoot, () => Start());
             // 🕘 Search history (60 days): what was searched, where, and the files found (each one opens).
             if (query.Text.Trim().Length > 0)

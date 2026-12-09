@@ -73,6 +73,7 @@ class Matcher
 
 class FileHit
 {
+    public bool NameHit;   // 📄 the file NAME matched the query (like Explorer) — shown first and labelled
     public string Path, Root, Kind;
     /// <summary>Google Drive file: "id|mimeType" (opened in the browser).</summary>
     public string Remote;
@@ -1102,6 +1103,14 @@ static class FolderIndex
     {
         if (!KindOk(kinds, kind)) return null;
         FileHit hit = null;
+        // 📄 Does the file NAME match (like Explorer)? Surfaced first and labelled.
+        var name = System.IO.Path.GetFileName(path);
+        var nameFound = m.Find(name);
+        if (nameFound.Count > 0)
+        {
+            hit = new FileHit { Path = path, Root = root, Kind = kind, NameHit = true };
+            hit.Pieces.Add(new PieceHit { Loc = "📄 file name", Goto = "", Text = name, Matches = nameFound });
+        }
         foreach (var s in segs)
         {
             var found = m.Find(s.Text);
@@ -1124,8 +1133,6 @@ static class FolderIndex
         cmd.Parameters.AddWithValue("$n", pre.Length); cmd.Parameters.AddWithValue("$p", pre);
         if (fts != null) cmd.Parameters.AddWithValue("$q", fts);
         else if (like != null) cmd.Parameters.AddWithValue("$like", like);
-        using var r = cmd.ExecuteReader();
-        FileHit cur = null;
         // ✓ A remembered result is shown only when the file is really there — followed when its folder was renamed or moved.
         void Emit(FileHit h)
         {
@@ -1136,6 +1143,36 @@ static class FolderIndex
             h.Path = real;
             onHit(h);
         }
+
+        // 📄 Name matches first (like Explorer): files in this root whose NAME matches, independent of content.
+        var nameHits = new Dictionary<string, FileHit>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var nameLike = m.Special ? null : "%" + (m.Tokens.FirstOrDefault() ?? "").ToLower() + "%";
+            using var ncmd = c.CreateCommand();
+            ncmd.CommandText = "SELECT path,kind,remote,size,mtime FROM files WHERE lower(substr(path,1,$n))=lower($p)"
+                             + (nameLike != null && nameLike != "%%" ? " AND lower(path) LIKE $nl" : "") + " LIMIT 200000";
+            ncmd.Parameters.AddWithValue("$n", pre.Length); ncmd.Parameters.AddWithValue("$p", pre);
+            if (nameLike != null && nameLike != "%%") ncmd.Parameters.AddWithValue("$nl", nameLike);
+            using var nr = ncmd.ExecuteReader();
+            while (nr.Read() && !ct.IsCancellationRequested)
+            {
+                var npath = nr.GetString(0);
+                var nkind = nr.IsDBNull(1) ? "J" : nr.GetString(1);
+                if (!KindOk(kinds, nkind)) continue;
+                var nname = Path.GetFileName(npath);
+                var nf = m.Find(nname);
+                if (nf.Count == 0) continue;
+                if (!opt.NoFilters && !opt.Accept(npath.Length > pre.Length ? npath[pre.Length..] : npath, nname, nr.GetInt64(3), nr.GetInt64(4))) continue;
+                var h = new FileHit { Path = npath, Root = pre.TrimEnd('\\'), Kind = nkind, NameHit = true, Remote = nr.IsDBNull(2) ? null : nr.GetString(2), Size = nr.GetInt64(3), Mtime = nr.GetInt64(4) };
+                h.Pieces.Add(new PieceHit { Loc = "📄 file name", Goto = "", Text = nname, Matches = nf });
+                nameHits[npath] = h;
+            }
+        }
+        catch { }
+
+        using var r = cmd.ExecuteReader();
+        FileHit cur = null;
         while (r.Read() && !ct.IsCancellationRequested)
         {
             var path = r.GetString(0);
@@ -1146,10 +1183,16 @@ static class FolderIndex
             var text = r.IsDBNull(4) ? "" : r.GetString(4);
             var found = m.Find(text);
             if (found.Count == 0) continue;
-            cur ??= new FileHit { Path = path, Root = pre.TrimEnd('\\'), Kind = kind, Remote = r.IsDBNull(5) ? null : r.GetString(5), Size = r.GetInt64(6), Mtime = r.GetInt64(7) };
+            if (cur == null)
+            {
+                cur = new FileHit { Path = path, Root = pre.TrimEnd('\\'), Kind = kind, Remote = r.IsDBNull(5) ? null : r.GetString(5), Size = r.GetInt64(6), Mtime = r.GetInt64(7) };
+                // this file's NAME also matched → mark it and show the name piece first
+                if (nameHits.Remove(path, out var nh)) { cur.NameHit = true; cur.Pieces.InsertRange(0, nh.Pieces); }
+            }
             if (cur.Pieces.Count < 200) cur.Pieces.Add(new PieceHit { Loc = r.GetString(2), Goto = r.IsDBNull(3) ? "" : r.GetString(3), Text = text, Matches = found });
         }
         if (cur != null) Emit(cur);
+        foreach (var nh in nameHits.Values) { if (ct.IsCancellationRequested) break; Emit(nh); }   // name-only matches (no content hit)
     }
 
     public static string Export(string title, IEnumerable<FileHit> hits)
