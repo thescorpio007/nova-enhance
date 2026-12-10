@@ -20,7 +20,12 @@ partial class SettingsForm
                 var state = st == null ? "⏳ waiting" : st.Phase == "listed" ? $"✓ {st.Files:N0} names · {st.Read:N0} read · {st.Last:dd MMM HH:mm}"
                     : st.Phase == "listing" ? $"⟳ listing {st.Files:N0}…" : st.Phase;
                 var r = page.Add(Th.Row(false));
-                r.Controls.Add(Th.L((network ? "🏢 " : "💻 ") + f, 10, Th.Text));
+                var open = f;
+                var link = new LinkLabel { Text = (network ? "🏢 " : "💻 ") + f, AutoSize = true, LinkColor = Th.AccentText, ActiveLinkColor = Th.Accent, Font = Th.F(10), Margin = new Padding(0, 3, 6, 0), LinkBehavior = LinkBehavior.HoverUnderline };
+                new ToolTip().SetToolTip(link, "🗂 Open this folder in Nova Explorer — browse, preview, copy, search inside, ask Nova…");
+                link.Click += (_, _) => Screens.Explorer(open);
+                r.Controls.Add(link);
+                r.Controls.Add(Th.B("🗂 Explore", () => Screens.Explorer(open)));
                 r.Controls.Add(Th.L("   " + state, 9.5f, st?.Phase == "listed" ? Th.Good : Th.Muted));
                 var tags = g.Key.Sources.Where(x => x.Path.StartsWith(f, StringComparison.OrdinalIgnoreCase) && !x.Path.TrimEnd('\\').Equals(f.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)).ToList();
                 foreach (var t in tags) Note($"      ↳ {t.Path[f.TrimEnd('\\').Length..]} — tagged {t.Kind} (listed first, not twice)", Th.Muted);

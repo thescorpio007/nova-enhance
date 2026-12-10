@@ -1,0 +1,665 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace NovaEnhance;
+
+/// <summary>
+/// 🗂 Nova Explorer — browse the office server (MZA DC) and your local data inside Nova, in one window that works with the
+/// same index, the Submittal log and your emails. Tree of server + local + pinned + recent on the left, the folder's files in
+/// the middle (name · type · rev/status · size · modified), a big 👁 preview on the right, and every file action from Nova's
+/// right-click menu (open, open in Nova, copy, cut/paste, rename, new folder, ask Nova, attach to email, review vs contract,
+/// show in the Submittal log, search inside). Offline server folders are flagged and Nova's offline copy opens instead.
+/// Designed by A.HAMROUNI
+/// </summary>
+class ExplorerForm : NovaForm
+{
+    // ---------------------------------------------------------------- controls
+    readonly TreeView tree;
+    readonly FlowLayoutPanel crumbs;
+    readonly TextBox filter;
+    readonly ListView list;
+    readonly PreviewPane preview;
+    readonly Label status;
+    readonly Button backBtn, upBtn;
+    readonly SplitContainer outer, inner;
+
+    // ---------------------------------------------------------------- state
+    string cur = "";                       // the folder shown now ("" = the roots page)
+    readonly List<string> back = new();    // ◀ history
+    readonly List<string> clip = new();    // 📋 / ✂ clipboard
+    bool clipCut;
+    int sortCol = -1; bool sortDesc;
+    int navId;                             // the latest listing wins
+
+    static readonly char[] Sep = { '\\', '/' };
+
+    public ExplorerForm()
+    {
+        Text = "Nova Enhance · Explorer";
+        Width = 1500; Height = 940;
+        MinimumSize = new Size(960, 620);
+        KeyPreview = true;
+        InitSide("explorer");
+
+        // ============================================================ top area (one host → stable top-to-bottom order)
+        var topHost = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Th.Bg };
+
+        var header = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Padding = new Padding(12, 10, 12, 4), BackColor = Th.Bg };
+        header.Controls.Add(Th.L("🗂 Nova Explorer", 13, Th.Text, true));
+        header.Controls.Add(SideButton());
+        topHost.Controls.Add(header);
+
+        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Padding = new Padding(12, 2, 12, 6), BackColor = Th.Bg };
+        backBtn = Tool("◀ Back", () => { if (back.Count > 0) { var p = back[^1]; back.RemoveAt(back.Count - 1); Nav(p, false); } });
+        upBtn = Tool("▲ Up", Up);
+        bar.Controls.Add(backBtn);
+        bar.Controls.Add(upBtn);
+        bar.Controls.Add(Tool("⟳ Refresh", () => Nav(cur, false)));
+        bar.Controls.Add(Gap());
+        bar.Controls.Add(Tool("📋 Copy", () => ClipSet(false)));
+        bar.Controls.Add(Tool("✂ Cut", () => ClipSet(true)));
+        bar.Controls.Add(Tool("📌 Paste", Paste));
+        bar.Controls.Add(Tool("✎ Rename", Rename));
+        bar.Controls.Add(Tool("🗑 Delete", Delete));
+        bar.Controls.Add(Tool("➕ New folder", NewFolder));
+        bar.Controls.Add(Gap());
+        bar.Controls.Add(Tool("★ Pin here", PinHere));
+        topHost.Controls.Add(bar);
+
+        // breadcrumb + quick filter
+        var navRow = new Panel { Height = 38, Width = 1400, BackColor = Th.Bg, Padding = new Padding(12, 2, 12, 4) };
+        crumbs = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = false, WrapContents = false, BackColor = Th.Bg };
+        filter = new TextBox { Dock = DockStyle.Right, Width = 260, BackColor = Th.Card, ForeColor = Th.Text, BorderStyle = BorderStyle.FixedSingle, PlaceholderText = "Filter this folder…  (Enter = search inside)" };
+        filter.TextChanged += (_, _) => FillList();
+        filter.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SearchHere(true); } };
+        navRow.Controls.Add(crumbs);
+        navRow.Controls.Add(filter);
+        topHost.Controls.Add(navRow);
+        Controls.Add(topHost);
+        topHost.Resize += (_, _) => { navRow.Width = topHost.ClientSize.Width; };
+
+        status = new Label { Dock = DockStyle.Bottom, Height = 24, ForeColor = Th.Muted, BackColor = Th.Bg, Font = Th.F(9.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(14, 0, 0, 0) };
+        Controls.Add(status);
+
+        // ============================================================ body: tree | list | preview
+        outer = new SplitContainer { Dock = DockStyle.Fill, BackColor = Th.Bg, SplitterWidth = 6, FixedPanel = FixedPanel.Panel1 };
+        inner = new SplitContainer { Dock = DockStyle.Fill, BackColor = Th.Bg, SplitterWidth = 6 };
+
+        tree = new TreeView
+        {
+            Dock = DockStyle.Fill, BackColor = Th.Card, ForeColor = Th.Text, BorderStyle = BorderStyle.None,
+            Font = Th.F(10), HideSelection = false, ShowRootLines = true, ShowLines = false, FullRowSelect = true, Indent = 16, ItemHeight = 24
+        };
+        tree.BeforeExpand += (_, e) => Populate(e.Node);
+        tree.AfterSelect += (_, e) => { if (e.Node?.Tag is string p && p.Length > 0) Nav(p); };
+
+        list = new ListView
+        {
+            Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, BackColor = Th.Card, ForeColor = Th.Text,
+            BorderStyle = BorderStyle.None, Font = Th.F(10), HideSelection = false, MultiSelect = true, UseCompatibleStateImageBehavior = false
+        };
+        list.Columns.Add("Name", 360);
+        list.Columns.Add("Type", 120);
+        list.Columns.Add("Rev / Status", 150);
+        list.Columns.Add("Size", 90, HorizontalAlignment.Right);
+        list.Columns.Add("Modified", 150);
+        list.DoubleClick += (_, _) => OpenSelected();
+        list.SelectedIndexChanged += (_, _) => PreviewSelected();
+        list.ColumnClick += (_, e) => { if (e.Column == sortCol) sortDesc = !sortDesc; else { sortCol = e.Column; sortDesc = false; } FillList(); };
+        list.KeyDown += List_Keys;
+        list.MouseDown += (_, e) => { if (e.Button == MouseButtons.Right) { var it = list.GetItemAt(e.X, e.Y); if (it != null && !it.Selected) { list.SelectedItems.Clear(); it.Selected = true; it.Focused = true; } } };
+        FileMenu.Attach(list, _ => SelPath(), _ => AtOf(SelPath()));
+
+        preview = new PreviewPane { Dock = DockStyle.Fill };
+        preview.WindowRequested += full => { if (preview.Hit != null) new PreviewWindow(preview.Hit, preview.Matcher, preview.HitIndex, full).Show(); };
+
+        var right = new Panel { Dock = DockStyle.Fill, BackColor = Th.Bg };
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(6, 6, 6, 4), BackColor = Th.Bg };
+        actions.Controls.Add(Th.B("Open", OpenSelected, true));
+        actions.Controls.Add(Th.B("✦ Ask Nova", () => { var p = SelPath(); if (p != null) Screens.HubAttach(p); }));
+        actions.Controls.Add(Th.B("📖 Open in Nova", () => { var p = SelPath(); if (p != null && !Directory.Exists(p)) FileMenu.OpenInNova(p, AtOf(p)); }));
+        actions.Controls.Add(Th.B("⋯ More actions", () => { var p = SelPath(); if (p != null) FileMenu.Show(p, list, Cursor.Position, AtOf(p)); }));
+        actions.Controls.Add(Th.B("📁 Show in folder", () => { var p = SelPath(); if (p != null) Shell.Select(p); }));
+        right.Controls.Add(preview);
+        right.Controls.Add(actions);
+
+        inner.Panel1.Controls.Add(list);
+        inner.Panel2.Controls.Add(right);
+        outer.Panel1.Controls.Add(tree);
+        outer.Panel2.Controls.Add(inner);
+        Controls.Add(outer);
+
+        // order: body fills, bars dock around it
+        outer.BringToFront();
+        Shown += (_, _) =>
+        {
+            try { outer.SplitterDistance = 300; } catch { }
+            try { inner.SplitterDistance = (int)(inner.Width * 0.52); } catch { }
+            BuildTree();
+            if (cur.Length == 0) ShowRoots();
+        };
+        FormClosing += (_, _) => { preview.Dispose(); };
+    }
+
+    public override bool AllowedWhileLocked => false;
+
+    static Button Tool(string s, Action a)
+    {
+        var b = Th.B(s, a);
+        b.Font = Th.F(9.5f); b.MinimumSize = new Size(0, 30); b.Margin = new Padding(2, 2, 2, 0);
+        return b;
+    }
+    static Control Gap() => new Label { Width = 14, Height = 2 };
+
+    // ================================================================ open at a folder (tray / server link / Begin)
+    public void Begin(string path)
+    {
+        if (!IsHandleCreated) { cur = string.IsNullOrEmpty(path) ? "" : path; return; }
+        if (string.IsNullOrEmpty(path)) { ShowRoots(); return; }
+        Nav(path);
+    }
+
+    // ================================================================ the tree
+    void BuildTree()
+    {
+        tree.BeginUpdate();
+        tree.Nodes.Clear();
+
+        var pins = Pins();
+        if (pins.Count > 0)
+        {
+            var g = Group("★  Pinned");
+            foreach (var p in pins) g.Nodes.Add(FolderNode(p, Nice(p)));
+        }
+
+        var recent = Recent();
+        if (recent.Count > 0)
+        {
+            var g = Group("🕘  Recent");
+            foreach (var p in recent.Take(8)) g.Nodes.Add(FolderNode(p, Nice(p)));
+        }
+
+        var server = Roots(true);
+        if (server.Count > 0)
+        {
+            var g = Group("🏢  Server · MZA DC");
+            foreach (var (code, name, folders) in server)
+            {
+                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = Th.AccentText };
+                foreach (var f in folders) pn.Nodes.Add(FolderNode(f, Nice(f)));
+                g.Nodes.Add(pn);
+                pn.Expand();
+            }
+            g.Expand();
+        }
+
+        var local = Roots(false);
+        if (local.Count > 0)
+        {
+            var g = Group("💻  Local data");
+            foreach (var (code, name, folders) in local)
+            {
+                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = Th.AccentText };
+                foreach (var f in folders) pn.Nodes.Add(FolderNode(f, Nice(f)));
+                g.Nodes.Add(pn);
+                pn.Expand();
+            }
+            g.Expand();
+        }
+
+        var pc = Group("🖥  This PC");
+        foreach (var d in SafeDrives()) pc.Nodes.Add(FolderNode(d.Name, $"{(string.IsNullOrWhiteSpace(d.VolumeLabelSafe()) ? "Drive" : d.VolumeLabelSafe())} ({d.Name.TrimEnd('\\')})"));
+
+        tree.EndUpdate();
+    }
+
+    TreeNode Group(string text)
+    {
+        var n = new TreeNode(text) { ForeColor = Th.Muted };
+        tree.Nodes.Add(n);
+        return n;
+    }
+
+    TreeNode FolderNode(string path, string label)
+    {
+        var net = IsNet(path);
+        var online = !net || Projects.ReadAll.RootOnline(path);
+        var badge = net ? (online ? "" : "  ⚡ offline") : "";
+        var n = new TreeNode("📁 " + label + badge) { Tag = path, ForeColor = online ? Th.Text : Th.Warn };
+        n.Nodes.Add(new TreeNode("…") { Tag = "@" });   // lazy sentinel
+        return n;
+    }
+
+    void Populate(TreeNode node)
+    {
+        if (node.Tag is not string path || path.Length == 0 || path[0] == '@') return;
+        if (node.Nodes.Count != 1 || node.Nodes[0].Tag as string != "@") return;   // already filled
+        node.Nodes.Clear();
+        try
+        {
+            foreach (var d in SubDirs(path).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+                node.Nodes.Add(FolderNode(d, Path.GetFileName(d)));
+        }
+        catch { }
+        if (node.Nodes.Count == 0) node.Nodes.Add(new TreeNode("(no sub-folders)") { ForeColor = Th.Muted, Tag = "@x" });
+    }
+
+    void SelectInTree(string path)
+    {
+        // best-effort: expand the matching root and highlight
+        foreach (TreeNode grp in tree.Nodes)
+            foreach (TreeNode n in Flatten(grp))
+                if (n.Tag is string p && p.Length > 0 && p[0] != '@' && Same(p, path)) { tree.SelectedNode = n; return; }
+    }
+
+    static IEnumerable<TreeNode> Flatten(TreeNode n)
+    {
+        yield return n;
+        foreach (TreeNode c in n.Nodes) foreach (var x in Flatten(c)) yield return x;
+    }
+
+    // ================================================================ navigation
+    void Nav(string path, bool pushHistory = true)
+    {
+        if (string.IsNullOrEmpty(path)) { ShowRoots(); return; }
+        path = Norm(path);
+        if (pushHistory && cur.Length > 0 && !Same(cur, path)) { back.Add(cur); if (back.Count > 60) back.RemoveAt(0); }
+        cur = path;
+        PushRecent(path);
+        Crumbs(path);
+        backBtn.Enabled = back.Count > 0;
+        upBtn.Enabled = Path.GetDirectoryName(path) != null;
+        FillList();
+    }
+
+    void ShowRoots()
+    {
+        cur = "";
+        back.Clear(); backBtn.Enabled = false; upBtn.Enabled = false;
+        crumbs.Controls.Clear();
+        crumbs.Controls.Add(Th.L("Pick a folder on the left — 🏢 server, 💻 local, ★ pinned or 🕘 recent.", 10, Th.Muted));
+        list.Items.Clear();
+        status.Text = "Ready";
+        preview.ShowMessage("Select a file to preview it here.");
+    }
+
+    void Up()
+    {
+        var p = Path.GetDirectoryName(cur.TrimEnd(Sep));
+        if (!string.IsNullOrEmpty(p)) Nav(p);
+    }
+
+    void Crumbs(string path)
+    {
+        crumbs.Controls.Clear();
+        var parts = path.Split(Sep, StringSplitOptions.RemoveEmptyEntries);
+        var acc = path.StartsWith(@"\\") ? @"\\" : "";
+        for (int i = 0; i < parts.Length; i++)
+        {
+            acc = acc.Length <= 2 && acc.StartsWith(@"\\") ? acc + parts[i] : (acc.Length == 0 ? parts[i] + "\\" : Path.Combine(acc, parts[i]));
+            var target = acc;
+            var link = new LinkLabel { Text = parts[i] + "  ›", AutoSize = true, LinkColor = Th.AccentText, ActiveLinkColor = Th.Accent, Font = Th.F(10.5f), Margin = new Padding(0, 6, 2, 0) };
+            link.LinkBehavior = LinkBehavior.HoverUnderline;
+            link.Click += (_, _) => Nav(target);
+            crumbs.Controls.Add(link);
+        }
+    }
+
+    // ================================================================ the file list
+    void FillList()
+    {
+        if (cur.Length == 0) return;
+        var my = ++navId;
+        var folder = cur;
+        var filt = filter.Text.Trim();
+        status.Text = "⟳ Reading " + Nice(folder) + "…";
+        list.Items.Clear();
+
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            string err = null;
+            var dirs = new List<string>();
+            var files = new List<string>();
+            try
+            {
+                if (IsNet(folder) && !Projects.ReadAll.RootOnline(folder)) err = "⚡ The office server is not reachable (VPN down). Reconnect in Settings → 🌐 Office VPN, or open Nova's offline copy by double-clicking a file.";
+                else
+                {
+                    dirs.AddRange(SubDirs(folder));
+                    foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System }))
+                        if (!Projects.Private.IsMatch(f.FullName)) files.Add(f.FullName);
+                }
+            }
+            catch (Exception e) { err = e.Message; }
+
+            if (my != navId) return;
+            BeginInvoke(() =>
+            {
+                if (my != navId) return;
+                list.BeginUpdate();
+                list.Items.Clear();
+                var rows = new List<ListViewItem>();
+                foreach (var d in dirs)
+                {
+                    var name = Path.GetFileName(d);
+                    if (filt.Length > 0 && !name.Contains(filt, StringComparison.OrdinalIgnoreCase)) continue;
+                    DateTime mt = DateTime.MinValue; try { mt = Directory.GetLastWriteTime(d); } catch { }
+                    var it = new ListViewItem(new[] { "📁 " + name, "Folder", "", "", mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }) { Tag = d, ForeColor = Th.Text };
+                    rows.Add(it);
+                }
+                foreach (var f in files)
+                {
+                    var name = Path.GetFileName(f);
+                    if (filt.Length > 0 && !name.Contains(filt, StringComparison.OrdinalIgnoreCase)) continue;
+                    long sz = 0; DateTime mt = DateTime.MinValue;
+                    try { var fi = new FileInfo(f); sz = fi.Length; mt = fi.LastWriteTime; } catch { }
+                    var it = new ListViewItem(new[] { Icon(f) + " " + name, FileType.Of(f), RevStatus(f), Human(sz), mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }) { Tag = f };
+                    rows.Add(it);
+                }
+                Sort(rows);
+                list.Items.AddRange(rows.ToArray());
+                list.EndUpdate();
+                if (err != null) status.Text = err;
+                else status.Text = $"{dirs.Count:N0} folder{(dirs.Count == 1 ? "" : "s")} · {files.Count:N0} file{(files.Count == 1 ? "" : "s")}{(filt.Length > 0 ? $" · showing names with “{filt}”" : "")}  —  {Nice(folder)}";
+                SelectInTree(folder);
+            });
+        });
+    }
+
+    void Sort(List<ListViewItem> rows)
+    {
+        if (sortCol < 0) return;
+        // folders stay grouped above files, then sort inside each group
+        int Cmp(ListViewItem a, ListViewItem b)
+        {
+            int c;
+            if (sortCol == 3) c = Len(a).CompareTo(Len(b));
+            else if (sortCol == 4) c = Mt(a).CompareTo(Mt(b));
+            else c = string.Compare(a.SubItems[sortCol].Text, b.SubItems[sortCol].Text, StringComparison.OrdinalIgnoreCase);
+            return sortDesc ? -c : c;
+        }
+        long Len(ListViewItem i) { try { return i.Tag is string p && File.Exists(p) ? new FileInfo(p).Length : -1; } catch { return -1; } }
+        DateTime Mt(ListViewItem i) { try { return i.Tag is string p ? (File.Exists(p) ? new FileInfo(p).LastWriteTime : Directory.GetLastWriteTime(p)) : DateTime.MinValue; } catch { return DateTime.MinValue; } }
+        bool IsDir(ListViewItem i) => i.SubItems[1].Text == "Folder";
+        rows.Sort((a, b) => IsDir(a) != IsDir(b) ? (IsDir(a) ? -1 : 1) : Cmp(a, b));
+    }
+
+    // ================================================================ selection → preview / open
+    string SelPath() => list.SelectedItems.Count > 0 && list.SelectedItems[0].Tag is string p ? p : null;
+    IEnumerable<string> SelPaths() => list.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as string).Where(p => !string.IsNullOrEmpty(p));
+
+    void PreviewSelected()
+    {
+        var p = SelPath();
+        if (p == null || Directory.Exists(p)) { return; }
+        try { preview.Show(PlainHit(p), null); } catch { }
+    }
+
+    static FileHit PlainHit(string path)
+    {
+        var h = new FileHit { Path = path, Root = Path.GetDirectoryName(path) ?? "", Kind = KindKey(path) };
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        // text-like files have no "pages" to draw — read a slice so the preview shows the content.
+        if (FileType.Of(path) == "Text" || ext is ".cs" or ".js" or ".kt" or ".py" or ".java" or ".sql" or ".yml" or ".yaml" or ".ini")
+            try
+            {
+                var fi = new FileInfo(path);
+                if (fi.Exists && fi.Length <= 2_000_000)
+                {
+                    var txt = File.ReadAllText(path);
+                    if (txt.Length > 200_000) txt = txt[..200_000] + "\n\n… (shown first 200 KB)";
+                    h.Pieces.Add(new PieceHit { Loc = "file", Goto = "", Text = txt });
+                }
+            }
+            catch { }
+        return h;
+    }
+
+    void OpenSelected()
+    {
+        var p = SelPath();
+        if (p == null) return;
+        if (Directory.Exists(p)) Nav(p);
+        else Shell.Open(p);
+    }
+
+    void List_Keys(object _, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; OpenSelected(); }
+        else if (e.KeyCode == Keys.Back) { e.SuppressKeyPress = true; Up(); }
+        else if (e.KeyCode == Keys.Delete) { e.SuppressKeyPress = true; Delete(); }
+        else if (e.KeyCode == Keys.F2) { e.SuppressKeyPress = true; Rename(); }
+        else if (e.KeyCode == Keys.F5) { e.SuppressKeyPress = true; Nav(cur, false); }
+        else if (e.Control && e.KeyCode == Keys.C) { e.SuppressKeyPress = true; ClipSet(false); }
+        else if (e.Control && e.KeyCode == Keys.X) { e.SuppressKeyPress = true; ClipSet(true); }
+        else if (e.Control && e.KeyCode == Keys.V) { e.SuppressKeyPress = true; Paste(); }
+    }
+
+    FileMenu.At AtOf(string path) => path == null ? null : new FileMenu.At { Loc = Path.GetDirectoryName(path) ?? cur };
+
+    // ================================================================ file operations
+    void ClipSet(bool cut)
+    {
+        clip.Clear();
+        clip.AddRange(SelPaths());
+        if (clip.Count == 0) return;
+        clipCut = cut;
+        status.Text = $"{(cut ? "✂ Cut" : "📋 Copied")} {clip.Count} item{(clip.Count == 1 ? "" : "s")} — go to a folder and press 📌 Paste.";
+        // also put the files on the Windows clipboard so you can paste them in real Explorer or an email.
+        if (!cut) try { var sc = new System.Collections.Specialized.StringCollection(); sc.AddRange(clip.ToArray()); Clipboard.SetFileDropList(sc); } catch { }
+    }
+
+    void Paste()
+    {
+        if (clip.Count == 0 || cur.Length == 0) { status.Text = "Nothing to paste — 📋 Copy or ✂ Cut some files first."; return; }
+        if (IsNet(cur) && !Projects.ReadAll.RootOnline(cur)) { Warn("The office server is not reachable — can't paste here now."); return; }
+        int ok = 0;
+        foreach (var src in clip.ToList())
+        {
+            try
+            {
+                var dest = Path.Combine(cur, Path.GetFileName(src.TrimEnd(Sep)));
+                if (Same(src, dest)) continue;
+                if (Directory.Exists(src))
+                {
+                    dest = Unique(dest, true);
+                    if (clipCut) Directory.Move(src, dest); else CopyDir(src, dest);
+                }
+                else if (File.Exists(src))
+                {
+                    dest = Unique(dest, false);
+                    if (clipCut) File.Move(src, dest); else File.Copy(src, dest);
+                }
+                ok++;
+            }
+            catch (Exception e) { Log.Error("Explorer paste " + src, e); }
+        }
+        if (clipCut) { clip.Clear(); clipCut = false; }
+        status.Text = $"📌 Pasted {ok} item{(ok == 1 ? "" : "s")}.";
+        Nav(cur, false);
+    }
+
+    void Rename()
+    {
+        var p = SelPath();
+        if (p == null) return;
+        var old = Path.GetFileName(p.TrimEnd(Sep));
+        var name = Prompt.Ask(this, "Rename", "New name:", old);
+        if (string.IsNullOrWhiteSpace(name) || name == old) return;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { Warn("That name has characters that aren't allowed."); return; }
+        try
+        {
+            var dest = Path.Combine(Path.GetDirectoryName(p) ?? cur, name);
+            if (Directory.Exists(p)) Directory.Move(p, dest); else File.Move(p, dest);
+            Nav(cur, false);
+        }
+        catch (Exception e) { Warn("Couldn't rename: " + e.Message); }
+    }
+
+    void Delete()
+    {
+        var items = SelPaths().ToList();
+        if (items.Count == 0) return;
+        var what = items.Count == 1 ? "“" + Path.GetFileName(items[0].TrimEnd(Sep)) + "”" : items.Count + " items";
+        if (MessageBox.Show($"Send {what} to the Recycle Bin?", "Nova Explorer · delete", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        int ok = 0;
+        foreach (var p in items) { if (Recycle(p)) ok++; }
+        status.Text = $"🗑 Sent {ok} item{(ok == 1 ? "" : "s")} to the Recycle Bin.";
+        Nav(cur, false);
+    }
+
+    void NewFolder()
+    {
+        if (cur.Length == 0) { Warn("Open a folder first."); return; }
+        if (IsNet(cur) && !Projects.ReadAll.RootOnline(cur)) { Warn("The office server is not reachable — can't create a folder here now."); return; }
+        var name = Prompt.Ask(this, "New folder", "Folder name:", "New folder");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { Warn("That name has characters that aren't allowed."); return; }
+        try { Directory.CreateDirectory(Unique(Path.Combine(cur, name), true)); Nav(cur, false); }
+        catch (Exception e) { Warn("Couldn't create the folder: " + e.Message); }
+    }
+
+    void SearchHere(bool _)
+    {
+        if (cur.Length == 0) { Warn("Open a folder first."); return; }
+        Screens.FolderSearch(cur);
+    }
+
+    void Warn(string s) { status.Text = "⚠ " + s; }
+
+    // ================================================================ pins & recent
+    static List<string> Pins() => JsonList("win_explorer_pins");
+    static List<string> Recent() => JsonList("win_explorer_recent");
+
+    static List<string> JsonList(string key)
+    {
+        try { return JsonSerializer.Deserialize<List<string>>(Store.Str(key, "[]")) ?? new(); } catch { return new(); }
+    }
+    static void SaveList(string key, List<string> v) => Store.Set(key, JsonSerializer.Serialize(v));
+
+    void PinHere()
+    {
+        if (cur.Length == 0) { Warn("Open a folder to pin it."); return; }
+        var pins = Pins();
+        if (pins.Any(p => Same(p, cur))) { pins.RemoveAll(p => Same(p, cur)); status.Text = "★ Removed from Pinned."; }
+        else { pins.Insert(0, cur); status.Text = "★ Pinned " + Nice(cur) + "."; }
+        SaveList("win_explorer_pins", pins.Take(30).ToList());
+        BuildTree();
+    }
+
+    static void PushRecent(string path)
+    {
+        var r = Recent();
+        r.RemoveAll(p => Same(p, path));
+        r.Insert(0, path);
+        SaveList("win_explorer_recent", r.Take(20).ToList());
+    }
+
+    // ================================================================ helpers
+    static bool IsNet(string path) => Projects.ReadAll.IsNetwork(path);
+    static bool Same(string a, string b) => Norm(a).Equals(Norm(b), StringComparison.OrdinalIgnoreCase);
+    static string Norm(string p) { p = (p ?? "").TrimEnd(Sep); if (p.Length == 2 && p[1] == ':') p += "\\"; return p; }
+
+    static IEnumerable<string> SubDirs(string folder) =>
+        new DirectoryInfo(folder).EnumerateDirectories("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.Hidden })
+            .Select(d => d.FullName).Where(d => !Projects.Private.IsMatch(d));
+
+    static IEnumerable<DriveInfo> SafeDrives()
+    {
+        DriveInfo[] all; try { all = DriveInfo.GetDrives(); } catch { yield break; }
+        foreach (var d in all) { bool ready; try { ready = d.IsReady; } catch { ready = false; } if (ready) yield return d; }
+    }
+
+    static string KindKey(string path) => FileType.Of(path) switch
+    {
+        "Word" => "A", "PowerPoint" => "B", "Excel" => "C", "PDF" => "D", "Image" => "E",
+        "Email" => "F", "Text" => "G", "CAD / BIM" => "H", "Zip" => "I", _ => "J"
+    };
+    static string Icon(string path) => FileType.Of(path) switch
+    {
+        "Word" => "📝", "PowerPoint" => "📽", "Excel" => "📊", "PDF" => "📕", "Image" => "🖼",
+        "Email" => "✉", "Text" => "📄", "CAD / BIM" => "📐", "Zip" => "🗜", _ => "📄"
+    };
+
+    static string Human(long b)
+    {
+        if (b <= 0) return "";
+        string[] u = { "B", "KB", "MB", "GB", "TB" };
+        double v = b; int i = 0;
+        while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
+        return i == 0 ? $"{b} B" : $"{v:0.#} {u[i]}";
+    }
+
+    /// <summary>Drawing revision / submittal status, read from Nova's own records when known (cheap, best-effort).</summary>
+    static string RevStatus(string path)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(path), @"(?:[-_ ]|^)(?:R(?:ev)?[-_ ]?(\d{1,2})|P0*(\d{1,2}))(?![0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return "Rev " + (m.Groups[1].Success ? m.Groups[1].Value : "P" + m.Groups[2].Value);
+        }
+        catch { }
+        return "";
+    }
+
+    static string Nice(string path)
+    {
+        path = (path ?? "").TrimEnd(Sep);
+        var name = Path.GetFileName(path);
+        return name.Length > 0 ? name : path;
+    }
+
+    static string Unique(string dest, bool dir)
+    {
+        if (!(dir ? Directory.Exists(dest) : File.Exists(dest))) return dest;
+        var folder = Path.GetDirectoryName(dest) ?? "";
+        var stem = dir ? Path.GetFileName(dest.TrimEnd(Sep)) : Path.GetFileNameWithoutExtension(dest);
+        var ext = dir ? "" : Path.GetExtension(dest);
+        for (int i = 2; i < 9999; i++)
+        {
+            var c = Path.Combine(folder, $"{stem} ({i}){ext}");
+            if (!(dir ? Directory.Exists(c) : File.Exists(c))) return c;
+        }
+        return dest;
+    }
+
+    static void CopyDir(string src, string dest)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var d in Directory.GetDirectories(src)) CopyDir(d, Path.Combine(dest, Path.GetFileName(d)));
+        foreach (var f in Directory.GetFiles(src)) File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), false);
+    }
+
+    // 🗑 Recycle Bin (recoverable) — SHFileOperation with FOF_ALLOWUNDO.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public int fAnyOperationsAborted; public IntPtr hNameMappings; public string lpszProgressTitle; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT p);
+
+    static bool Recycle(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            var op = new SHFILEOPSTRUCT { wFunc = 3 /*FO_DELETE*/, pFrom = path + "\0\0", fFlags = 0x0040 /*ALLOWUNDO*/ | 0x0010 /*NOCONFIRMATION*/ | 0x0004 /*SILENT*/ };
+            return SHFileOperation(ref op) == 0 && op.fAnyOperationsAborted == 0;
+        }
+        catch (Exception e) { Log.Error("Explorer recycle " + path, e); return false; }
+    }
+
+    // roots grouped by project: (code, name, folders) for network / local
+    static List<(string Code, string Name, List<string> Folders)> Roots(bool network)
+    {
+        var outp = new List<(string, string, List<string>)>();
+        foreach (var p in Projects.All())
+        {
+            var fs = p.Folders.Where(f => IsNet(f) == network).ToList();
+            if (fs.Count > 0) outp.Add((p.Code.Length > 0 ? p.Code : "Project", p.Name.Equals(p.Code, StringComparison.OrdinalIgnoreCase) ? "" : p.Name, fs));
+        }
+        return outp;
+    }
+}
+
+static class DriveExt
+{
+    public static string VolumeLabelSafe(this DriveInfo d) { try { return d.VolumeLabel ?? ""; } catch { return ""; } }
+}

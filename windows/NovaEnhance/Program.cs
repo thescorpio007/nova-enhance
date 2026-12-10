@@ -277,6 +277,7 @@ class NovaContext : ApplicationContext
         m.Items.Add("4.5  📄  Nova for this PDF                Ctrl+Shift+D", null, (_, _) => PdfCompanion.Open());
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("4.6  📁  Search inside a folder…", null, (_, _) => Screens.FolderSearch(null));
+        m.Items.Add("4.7  🗂  Nova Explorer (server + local)…", null, (_, _) => Screens.Explorer(null));
         m.Items.Add("3.6  🔍  Search for email                Ctrl+Shift+F", null, (_, _) => Screens.Ask());
         m.Items.Add($"3.7  💬  Talk about this email          Ctrl+Alt+{Store.Str("win_hk_mailask", "Q")}", null, (_, _) => Screens.MailAsk(null));
         m.Items.Add(new ToolStripSeparator());
@@ -502,6 +503,7 @@ static class Screens
     static SettingsForm set;
     static BriefForm brief;
     static FolderSearchForm folder;
+    static ExplorerForm explorer;
     static HubForm hub;
     static WorkForm work;
 
@@ -652,6 +654,16 @@ static class Screens
         if (folder == null || folder.IsDisposed) folder = new FolderSearchForm();
         Show(folder);
         folder.Begin(path);
+    }
+
+    /// <summary>🗂 Nova Explorer — browse the server / local folders in one window (tray 4.7, or a server link in Settings 2.2).</summary>
+    public static void Explorer(string path)
+    {
+        if (Program.OffUi(() => Explorer(path))) return;
+        Guard.Screen("explorer");
+        if (explorer == null || explorer.IsDisposed) explorer = new ExplorerForm();
+        Show(explorer);
+        explorer.Begin(path);
     }
 
     public static async void Enhance() => await EnhanceWith(null);
