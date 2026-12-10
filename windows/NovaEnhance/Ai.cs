@@ -824,7 +824,7 @@ static class Modes
 {
     public static readonly Mode[] All =
     {
-        new("grammar", "Fix grammar", "Correct all grammar, spelling and punctuation mistakes. Keep the meaning, tone and language exactly as they are."),
+        new("grammar", "Fix grammar", "Correct all grammar, spelling and punctuation mistakes. Keep the meaning, tone and language exactly as they are. Keep the SAME line breaks and paragraph structure — return the same number of lines, in the same order; never merge or split lines, and keep a line that is only a name, a mention or a link exactly as it is."),
         new("shorten", "Shorten", "Make the text shorter and more concise. Keep all key points and the original language."),
         new("professional", "Professional", "Rewrite the text in a clear, professional and formal tone suitable for business communication. Keep every fact."),
         new("informal", "Informal", "Rewrite the text in a warm, friendly and informal tone, as you would write to a colleague you know well. Keep every fact and the original language."),

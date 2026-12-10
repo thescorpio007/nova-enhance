@@ -8,7 +8,7 @@ object Modes {
 
     val all = listOf(
         Mode("grammar", "Fix grammar",
-            "Correct all grammar, spelling and punctuation mistakes. Keep the meaning, tone and language exactly as they are."),
+            "Correct all grammar, spelling and punctuation mistakes. Keep the meaning, tone and language exactly as they are. Keep the SAME line breaks and paragraph structure — return the same number of lines, in the same order; never merge or split lines, and keep a line that is only a name, a mention or a link exactly as it is."),
         Mode("shorten", "Shorten",
             "Make the text shorter and more concise. Keep all key points and the original language."),
         Mode("professional", "Professional",

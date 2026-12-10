@@ -90,18 +90,15 @@
     var blocks = Array.prototype.slice.call(box.querySelectorAll(BLOCKS)).filter(function (el) {
       return !el.querySelector(BLOCKS + ",table") && !(el.closest && el.closest("table"));
     });
-    var words = [], mixed = false;
-    blocks.forEach(function (el) {
-      var t = (el.innerText || el.textContent || "").replace(/\u00a0/g, " ").trim();
-      var obj = el.querySelector("img,table,object,svg") || /<v:|<o:OLEObject/i.test(el.innerHTML);
-      if (t && obj) mixed = true; else if (t) words.push(el);
-    });
+    // The paragraphs that actually hold visible text (skip empty spacer lines).
+    var textBlocks = blocks.filter(function (el) { return (el.innerText || el.textContent || "").replace(/\u00a0/g, " ").trim().length > 0; });
     var news = String(text).replace(/\r\n/g, "\n").split("\n").map(function (x) { return x.trim(); }).filter(function (x) { return x.length; });
-    if (mixed) return { error: "a picture sits inside a line of text — select only the text to correct (the picture is kept)" };
-    if (!words.length || news.length !== words.length)
-      return { error: "this email has pictures or tables, and the new text has " + news.length + " paragraph(s) for " + words.length + " — select only the text to correct (nothing was changed)" };
-    words.forEach(function (el, i) {
-      // The look of the paragraph's first words (font, size, colour) is kept.
+    if (!textBlocks.length || news.length !== textBlocks.length)
+      return { error: "line count changed (" + news.length + " vs " + textBlocks.length + ")" };
+    textBlocks.forEach(function (el, i) {
+      // 🔒 Keep a line that holds a mention, link, picture, table or object exactly as it is.
+      if (el.querySelector('a[href],img,table,object,svg') || /<v:|<o:OLEObject/i.test(el.innerHTML)) return;
+      // Keep the paragraph's look (font, size, colour) from its first styled run — only the words change.
       var sp = el.querySelector("span[style],font"), style = sp ? (sp.getAttribute("style") || "") : "";
       el.innerHTML = (style ? '<span style="' + style.replace(/"/g, "&quot;") + '">' : "") + esc(news[i]) + (style ? "</span>" : "");
     });
@@ -115,12 +112,12 @@
       if (b.status !== Office.AsyncResultStatus.Succeeded) { done(b); return; }
       var parts = splitHtml(b.value || "");
       if (parts.found) text = stripClosing(text);
-      if (OBJ.test(parts.own)) {
-        var r = replaceAround(parts.own, text);
-        if (r.error) { done({ status: Office.AsyncResultStatus.Failed, error: { message: "Not replaced: " + r.error } }); return; }
-        item.body.setAsync(parts.pre + r.html + parts.rest, { coercionType: Office.CoercionType.Html }, done);
-        return;
-      }
+      // 🔒 Keep ALL the original formatting first: map the corrected text onto your own paragraphs 1:1, keeping their
+      //    fonts, and leaving mentions / links / pictures / tables exactly as they are (works when line breaks are unchanged).
+      var r = replaceAround(parts.own, text);
+      if (!r.error) { item.body.setAsync(parts.pre + r.html + parts.rest, { coercionType: Office.CoercionType.Html }, done); return; }
+      // The rewrite changed the number of lines (e.g. Shorten / Expand). Don't risk a mention/link/picture/table — rebuild plain bodies only.
+      if (OBJ.test(parts.own) || /<a\b/i.test(parts.own)) { done({ status: Office.AsyncResultStatus.Failed, error: { message: "Kept your email as-is — the rewrite changed the number of lines and this email has a mention, link, picture or table. Use Fix grammar to keep the layout, or edit the lines yourself." } }); return; }
       var fm = /font-family:\s*([^;"]+)/i.exec(parts.own), sm = /font-size:\s*([^;"]+)/i.exec(parts.own);
       var style = (fm ? "font-family:" + fm[1] + ";" : "") + (sm ? "font-size:" + sm[1] + ";" : "");
       var lines = String(text).replace(/\r\n/g, "\n").split("\n"), out = "";
