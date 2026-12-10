@@ -572,6 +572,19 @@ class FolderSearchForm : NovaForm
         query.SelectAll();
     }
 
+    /// <summary>Public bool: when true, skip the "names-only, stop early" step and search inside the files straight away.</summary>
+    public bool ForceInside;
+
+    /// <summary>Launched from Nova Explorer's 🔍 Search bar: open at a root, pre-fill the query, and run it. inside = look inside the files.</summary>
+    public void BeginSearch(string root, string q, bool inside)
+    {
+        if (!string.IsNullOrWhiteSpace(root)) SetRoot(root.Trim('"'));
+        if (folder.Text.Length == 0) SetRoot(FolderIndex.Roots().FirstOrDefault().Path ?? "");
+        query.Text = q ?? "";
+        ForceInside = inside;
+        Start();
+    }
+
     void SetRoot(string root)
     {
         if (GDrive.IsRoot(root)) { driveRoot = root; folder.Text = GDrive.Display(root); }
@@ -707,7 +720,7 @@ class FolderSearchForm : NovaForm
         var looksNumber = num.Length > 0 && q.Trim().Length <= num.Length + 12;
         // ⚡ Names first, for any search: when the names already answer, Nova stops there (instant, from the index) —
         //    reading inside thousands of files only when you ask for it.
-        if (covered && named.Count > 0 && namesOnlyFor != q)
+        if (covered && named.Count > 0 && namesOnlyFor != q && !ForceInside)
         {
             namesOnlyFor = q;
             pg = null;
@@ -717,6 +730,7 @@ class FolderSearchForm : NovaForm
             status.Text = $"⚡ {named.Count} file(s) found by name in {clock.ElapsedMilliseconds} ms (index on this PC, no AI) — press “🔍 Also search inside files” to look for “{(looksNumber ? num : q)}” inside the documents too (slower).";
             return;
         }
+        ForceInside = false;
         namesOnlyFor = null;
         searchBtn.Text = "🔍 Search";
         stopBtn.Enabled = pauseBtn.Enabled = true; pauseBtn.Text = "⏸ Pause";

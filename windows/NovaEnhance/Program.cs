@@ -666,6 +666,16 @@ static class Screens
         explorer.Begin(path);
     }
 
+    /// <summary>🔍 Open the search window from Explorer, scoped to a root, with the query pre-filled.</summary>
+    public static void ExplorerSearch(string root, string query, bool inside)
+    {
+        if (Program.OffUi(() => ExplorerSearch(root, query, inside))) return;
+        Guard.Screen("folder");
+        if (folder == null || folder.IsDisposed) folder = new FolderSearchForm();
+        Show(folder);
+        folder.BeginSearch(root, query, inside);
+    }
+
     public static async void Enhance() => await EnhanceWith(null);
 
     /// <summary>The Enhance window with the selected text, started in one mode (✦ Nova tab buttons: Fix grammar, Shorten…).</summary>
