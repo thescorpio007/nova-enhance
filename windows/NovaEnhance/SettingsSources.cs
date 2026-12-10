@@ -53,6 +53,17 @@ partial class SettingsForm
         r.Controls.Add(Th.B("＋ Add or tag a folder…", () => Go("📁 Projects"), true));
         r.Controls.Add(Th.B("⟳ Check changes now", () => { Projects.Indexer.Refresh(); Draw("🏢 Network server"); }));
         r.Controls.Add(Th.B("🌐 Office VPN…", () => Go("🌐 Office VPN")));
+
+        // 🗂 Open the server in Nova Explorer + 🗑 how deletes on the server behave
+        var er = page.Add(Th.Row());
+        er.Controls.Add(Th.B("🗂 Open Nova Explorer", () => Screens.Explorer(null), true));
+        page.Add(Th.Section("🗑 Deleting files on the server"));
+        var mode = Store.Str("win_explorer_server_delete", "block");
+        var mr = page.Add(Th.Row());
+        foreach (var (k, lab) in new[] { ("block", "🔒 Block — never delete (safest)"), ("recycle", "♻ Move to my PC's Recycle Bin"), ("permanent", "⚠ Delete on the server (permanent)") })
+            mr.Controls.Add(Th.Chip(lab, mode == k, () => { Store.Set("win_explorer_server_delete", k); Draw("🏢 Network server"); }));
+        Note("Block is the default and the safest — Nova refuses to delete anything on the server. “Move to my PC's Recycle Bin” copies the file off the server onto your PC and recycles it there, so you still have one chance to restore it — ↩ Undo in Explorer puts it back on the server. The server itself has no Recycle Bin, so “Delete on the server” cannot be undone.", Th.Muted);
+
         FolderRows(true);
     }
 

@@ -64,6 +64,7 @@ class ExplorerForm : NovaForm
         bar.Controls.Add(Tool("➕ New folder", NewFolder));
         bar.Controls.Add(Gap());
         bar.Controls.Add(Tool("★ Pin here", PinHere));
+        bar.Controls.Add(Tool("↩ Undo server delete", UndoServerDelete));
         topHost.Controls.Add(bar);
 
         // breadcrumb + quick filter
@@ -500,13 +501,177 @@ class ExplorerForm : NovaForm
     {
         var items = SelPaths().ToList();
         if (items.Count == 0) return;
-        var what = items.Count == 1 ? "“" + Path.GetFileName(items[0].TrimEnd(Sep)) + "”" : items.Count + " items";
-        if (MessageBox.Show($"Send {what} to the Recycle Bin?", "Nova Explorer · delete", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
-        int ok = 0;
-        foreach (var p in items) { if (Recycle(p)) ok++; }
-        status.Text = $"🗑 Sent {ok} item{(ok == 1 ? "" : "s")} to the Recycle Bin.";
+        var server = items.Where(IsNet).ToList();
+        var local = items.Where(p => !IsNet(p)).ToList();
+        int done = 0;
+
+        // 💻 Local files → your PC's Recycle Bin, one quiet confirmation.
+        if (local.Count > 0)
+        {
+            var what = local.Count == 1 ? "“" + Path.GetFileName(local[0].TrimEnd(Sep)) + "”" : local.Count + " items";
+            if (MessageBox.Show($"Send {what} to your PC's Recycle Bin?", "Nova Explorer · delete", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
+                foreach (var p in local) if (Recycle(p)) done++;
+        }
+
+        // 🏢 Server files → by the Settings 2.2 mode.
+        if (server.Count > 0)
+        {
+            var mode = ServerDeleteMode;
+            if (mode == "block")
+                Warn("🔒 Deleting files on the server is turned off (Settings → 2.2 → “Deleting files on the server”). Nothing on the server was touched.");
+            else
+            {
+                var list = server.Count == 1 ? "“" + Path.GetFileName(server[0].TrimEnd(Sep)) + "”" : server.Count + " server item" + (server.Count == 1 ? "" : "s");
+                var msg = mode == "recycle"
+                    ? $"⚠ {list} on the SERVER.\n\nNova will MOVE them off the server onto your PC and put them in your PC's Recycle Bin, so you can still restore them (large items copy across the network first).\n\nContinue?"
+                    : $"⚠ {list} on the SERVER.\n\nThey will be DELETED PERMANENTLY — the server has no Recycle Bin, so this CANNOT be undone.\n\nContinue?";
+                if (MessageBox.Show(msg, "Nova Explorer · delete on the SERVER", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK)
+                    foreach (var p in server)
+                    {
+                        if (mode == "permanent") { if (HardDelete(p)) done++; }
+                        else { if (MoveToPcRecycle(p)) done++; }
+                    }
+            }
+        }
+
+        if (done > 0) status.Text = $"🗑 Removed {done} item{(done == 1 ? "" : "s")}.";
         Nav(cur, false);
     }
+
+    public static string ServerDeleteMode => Store.Str("win_explorer_server_delete", "block");
+
+    static bool HardDelete(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            else if (File.Exists(path)) File.Delete(path);
+            return true;
+        }
+        catch (Exception e) { Log.Error("Explorer server delete " + path, e); return false; }
+    }
+
+    // ♻ Move a server item off the server → a local staging folder → your PC's Recycle Bin, and remember where it came from.
+    bool MoveToPcRecycle(string src)
+    {
+        try
+        {
+            var size = SizeOf(src);
+            if (size > 500L * 1024 * 1024 &&
+                MessageBox.Show($"“{Path.GetFileName(src.TrimEnd(Sep))}” is {Human(size)}. Moving it across the network to your PC may take a while.\n\nMove it?", "Nova Explorer · large server item", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+                return false;
+
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+            var stage = Directory.CreateDirectory(Path.Combine(StageRoot, stamp)).FullName;
+            var dest = Path.Combine(stage, Path.GetFileName(src.TrimEnd(Sep)));
+            if (Directory.Exists(src)) MoveDirCrossVol(src, dest);
+            else File.Move(src, dest);
+            LogServerDelete(src, dest, stamp);
+            Recycle(dest);   // into the PC's Recycle Bin (staged copy is local, so it really recycles)
+            return true;
+        }
+        catch (Exception e) { Log.Error("Explorer server→PC recycle " + src, e); Warn("Couldn't move “" + Path.GetFileName(src.TrimEnd(Sep)) + "”: " + e.Message); return false; }
+    }
+
+    static long SizeOf(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return new FileInfo(path).Length;
+            if (Directory.Exists(path)) return new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => { try { return f.Length; } catch { return 0L; } });
+        }
+        catch { }
+        return 0;
+    }
+
+    static void MoveDirCrossVol(string src, string dest)
+    {
+        try { Directory.Move(src, dest); return; }   // same volume: instant
+        catch { }
+        CopyDir(src, dest);                            // cross volume (server → PC): copy then remove
+        try { Directory.Delete(src, true); } catch { }
+    }
+
+    // ---- server-deletion log (for ↩ Undo), newest first ----
+    class SrvDel { public string Stamp = "", Server = "", Staged = "", Name = ""; }
+
+    static List<SrvDel> SrvLog()
+    {
+        try { return JsonSerializer.Deserialize<List<SrvDel>>(Store.Str("win_explorer_srv_trash", "[]")) ?? new(); } catch { return new(); }
+    }
+    static void SaveSrvLog(List<SrvDel> v) => Store.Set("win_explorer_srv_trash", JsonSerializer.Serialize(v.Take(200).ToList()));
+
+    static void LogServerDelete(string server, string staged, string stamp)
+    {
+        var l = SrvLog();
+        l.Insert(0, new SrvDel { Stamp = stamp, Server = server.TrimEnd(Sep), Staged = staged, Name = Path.GetFileName(server.TrimEnd(Sep)) });
+        SaveSrvLog(l);
+    }
+
+    // ↩ Undo the most recent server deletion batch: restore from the Recycle Bin → staging → back onto the server.
+    void UndoServerDelete()
+    {
+        var log = SrvLog();
+        if (log.Count == 0) { Warn("Nothing to undo — no server file has been deleted from Nova yet."); return; }
+        var stamp = log[0].Stamp;
+        var batch = log.Where(x => x.Stamp == stamp).ToList();
+        var names = string.Join(", ", batch.Select(b => b.Name).Take(6)) + (batch.Count > 6 ? $" +{batch.Count - 6} more" : "");
+        if (MessageBox.Show($"Put back on the server:\n{names}\n\nNova will pull them out of your PC's Recycle Bin and copy them back to their server folder. The server must be reachable.\n\nContinue?", "Nova Explorer · undo server delete", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+
+        int ok = 0; var still = SrvLog();
+        foreach (var b in batch)
+        {
+            try
+            {
+                if (IsNet(b.Server) && !Projects.ReadAll.RootOnline(b.Server)) { Warn("The server is not reachable — reconnect the VPN, then try undo again."); return; }
+                if (!File.Exists(b.Staged) && !Directory.Exists(b.Staged)) RecycleRestore(b.Staged);   // bring it back from the Recycle Bin to staging
+                if (!File.Exists(b.Staged) && !Directory.Exists(b.Staged)) { Warn("Couldn't find “" + b.Name + "” in the Recycle Bin — it may have been emptied. Restore it by hand from: " + b.Staged); continue; }
+                var target = b.Server;
+                if (File.Exists(target) || Directory.Exists(target)) target = Unique(target, Directory.Exists(b.Staged));
+                if (Directory.Exists(b.Staged)) MoveDirCrossVol(b.Staged, target); else File.Move(b.Staged, target);
+                still.RemoveAll(x => x.Staged.Equals(b.Staged, StringComparison.OrdinalIgnoreCase));
+                ok++;
+            }
+            catch (Exception e) { Log.Error("Explorer undo server delete " + b.Server, e); }
+        }
+        SaveSrvLog(still);
+        status.Text = $"↩ Put {ok} item{(ok == 1 ? "" : "s")} back on the server.";
+        Nav(cur, false);
+    }
+
+    // Shell.Application COM: invoke the "restore" verb on the Recycle-Bin item whose original location == staged path.
+    static void RecycleRestore(string stagedPath)
+    {
+        try
+        {
+            var t = Type.GetTypeFromProgID("Shell.Application");
+            if (t == null) return;
+            dynamic shell = Activator.CreateInstance(t);
+            dynamic bin = shell.NameSpace(10);   // ssfBITBUCKET
+            dynamic items = bin.Items();
+            int n = (int)items.Count;
+            for (int i = 0; i < n; i++)
+            {
+                dynamic it = items.Item(i);
+                string orig = "";
+                try { orig = (string)bin.GetDetailsOf(it, 1); } catch { }   // "Original Location"
+                string full = string.IsNullOrEmpty(orig) ? "" : Path.Combine(orig, (string)it.Name);
+                if (!full.Equals(stagedPath, StringComparison.OrdinalIgnoreCase)) continue;
+                dynamic verbs = it.Verbs();
+                int vn = (int)verbs.Count;
+                for (int v = 0; v < vn; v++)
+                {
+                    dynamic vb = verbs.Item(v);
+                    var name = ((string)vb.Name).Replace("&", "");
+                    if (name.IndexOf("restore", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("undelete", StringComparison.OrdinalIgnoreCase) >= 0)
+                    { vb.DoIt(); return; }
+                }
+            }
+        }
+        catch (Exception e) { Log.Error("Explorer recycle-restore " + stagedPath, e); }
+    }
+
+    static string StageRoot => Directory.CreateDirectory(Path.Combine(Paths.Root, "Server deletions")).FullName;
 
     void NewFolder()
     {
