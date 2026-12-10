@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -129,7 +130,8 @@ class ExplorerForm : NovaForm
         tree = new TreeView
         {
             Dock = DockStyle.Fill, BackColor = Th.Card, ForeColor = Th.Text, BorderStyle = BorderStyle.None,
-            Font = Th.F(10), HideSelection = false, ShowRootLines = true, ShowLines = false, FullRowSelect = true, Indent = 16, ItemHeight = 24
+            Font = Th.F(10), HideSelection = false, ShowRootLines = true, ShowLines = false, FullRowSelect = true, Indent = 16, ItemHeight = 24,
+            ImageList = ExplorerIcons.List
         };
         tree.BeforeExpand += (_, e) => Populate(e.Node);
         tree.AfterSelect += (_, e) => { if (e.Node?.Tag is string p && p.Length > 0) Nav(p); };
@@ -137,7 +139,8 @@ class ExplorerForm : NovaForm
         list = new ListView
         {
             Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, BackColor = Th.Card, ForeColor = Th.Text,
-            BorderStyle = BorderStyle.None, Font = Th.F(10), HideSelection = false, MultiSelect = true, UseCompatibleStateImageBehavior = false
+            BorderStyle = BorderStyle.None, Font = Th.F(10), HideSelection = false, MultiSelect = true, UseCompatibleStateImageBehavior = false,
+            SmallImageList = ExplorerIcons.List
         };
         list.Columns.Add("Name", 360);
         list.Columns.Add("Type", 120);
@@ -319,7 +322,7 @@ class ExplorerForm : NovaForm
             var g = Group("🏢  Server · MZA DC", CSrv);
             foreach (var (code, name, folders) in server)
             {
-                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = CSrv };
+                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = CSrv, ImageIndex = ExplorerIcons.Index("blank"), SelectedImageIndex = ExplorerIcons.Index("blank") };
                 foreach (var f in folders) pn.Nodes.Add(FolderNode(f, Nice(f)));
                 g.Nodes.Add(pn);
                 pn.Expand();
@@ -333,7 +336,7 @@ class ExplorerForm : NovaForm
             var g = Group("💻  Local data", CLoc);
             foreach (var (code, name, folders) in local)
             {
-                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = CLoc };
+                var pn = new TreeNode($"■ {code}{(name.Length > 0 ? " · " + name : "")}") { ForeColor = CLoc, ImageIndex = ExplorerIcons.Index("blank"), SelectedImageIndex = ExplorerIcons.Index("blank") };
                 foreach (var f in folders) pn.Nodes.Add(FolderNode(f, Nice(f)));
                 g.Nodes.Add(pn);
                 pn.Expand();
@@ -342,14 +345,21 @@ class ExplorerForm : NovaForm
         }
 
         var pc = Group("🖥  This PC", CPc);
-        foreach (var d in SafeDrives()) pc.Nodes.Add(FolderNode(d.Name, $"{(string.IsNullOrWhiteSpace(d.VolumeLabelSafe()) ? "Drive" : d.VolumeLabelSafe())} ({d.Name.TrimEnd('\\')})"));
+        var disk = ExplorerIcons.Index("disk");
+        foreach (var d in SafeDrives())
+        {
+            var n = FolderNode(d.Name, $"{(string.IsNullOrWhiteSpace(d.VolumeLabelSafe()) ? "Drive" : d.VolumeLabelSafe())} ({d.Name.TrimEnd('\\')})");
+            n.ImageIndex = n.SelectedImageIndex = disk;
+            pc.Nodes.Add(n);
+        }
 
         tree.EndUpdate();
     }
 
     TreeNode Group(string text, Color color)
     {
-        var n = new TreeNode(text) { ForeColor = color, NodeFont = new Font(tree.Font, FontStyle.Bold) };
+        var bl = ExplorerIcons.Index("blank");
+        var n = new TreeNode(text) { ForeColor = color, NodeFont = new Font(tree.Font, FontStyle.Bold), ImageIndex = bl, SelectedImageIndex = bl };
         tree.Nodes.Add(n);
         return n;
     }
@@ -359,7 +369,8 @@ class ExplorerForm : NovaForm
         var net = IsNet(path);
         var online = !net || Projects.ReadAll.RootOnline(path);
         var badge = net ? (online ? "" : "  ⚡ offline") : "";
-        var n = new TreeNode("📁 " + label + badge) { Tag = path, ForeColor = LocColor(path) };
+        var fi = ExplorerIcons.Index("Folder");
+        var n = new TreeNode(label + badge) { Tag = path, ForeColor = LocColor(path), ImageIndex = fi, SelectedImageIndex = fi };
         n.Nodes.Add(new TreeNode("…") { Tag = "@" });   // lazy sentinel
         return n;
     }
@@ -375,7 +386,7 @@ class ExplorerForm : NovaForm
                 node.Nodes.Add(FolderNode(d, Path.GetFileName(d)));
         }
         catch { }
-        if (node.Nodes.Count == 0) node.Nodes.Add(new TreeNode("(no sub-folders)") { ForeColor = Th.Muted, Tag = "@x" });
+        if (node.Nodes.Count == 0) node.Nodes.Add(new TreeNode("(no sub-folders)") { ForeColor = Th.Muted, Tag = "@x", ImageIndex = ExplorerIcons.Index("blank"), SelectedImageIndex = ExplorerIcons.Index("blank") });
     }
 
     void SelectInTree(string path)
@@ -481,7 +492,7 @@ class ExplorerForm : NovaForm
                         var name = Path.GetFileName(d);
                         if (filt.Length > 0 && !name.Contains(filt, StringComparison.OrdinalIgnoreCase)) continue;
                         DateTime mt = DateTime.MinValue; try { mt = Directory.GetLastWriteTime(d); } catch { }
-                        var it = new ListViewItem(new[] { "📁 " + name, "Folder", "", "", mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }) { Tag = d, ForeColor = LocColor(d) };
+                        var it = new ListViewItem(new[] { name, "Folder", "", "", mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }, ExplorerIcons.Index("Folder")) { Tag = d, ForeColor = LocColor(d) };
                         rows.Add(it); shownD++;
                     }
                 if (filterType != "folder")
@@ -493,7 +504,7 @@ class ExplorerForm : NovaForm
                         if (filterType != "all" && kind != filterType) continue;
                         long sz = 0; DateTime mt = DateTime.MinValue;
                         try { var fi = new FileInfo(f); sz = fi.Length; mt = fi.LastWriteTime; } catch { }
-                        var it = new ListViewItem(new[] { Icon(f) + " " + name, kind, RevStatus(f), Human(sz), mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }) { Tag = f, ForeColor = LocColor(f) };
+                        var it = new ListViewItem(new[] { name, kind, RevStatus(f), Human(sz), mt == DateTime.MinValue ? "" : mt.ToString("dd MMM yyyy HH:mm") }, ExplorerIcons.Index(kind)) { Tag = f, ForeColor = Th.Text };
                         rows.Add(it); shownF++;
                     }
                 Sort(rows);
@@ -976,4 +987,84 @@ class ExplorerForm : NovaForm
 static class DriveExt
 {
     public static string VolumeLabelSafe(this DriveInfo d) { try { return d.VolumeLabel ?? ""; } catch { return ""; } }
+}
+
+/// <summary>
+/// Drawn 18×18 icons for Explorer that do NOT inherit the row's text colour — so the folder stays the classic
+/// yellow while the name text is tinted by location (Option A). One ImageList, shared by the ListView and TreeView.
+/// </summary>
+static class ExplorerIcons
+{
+    static ImageList _list;
+    static readonly Dictionary<string, int> Map = new(StringComparer.OrdinalIgnoreCase);
+
+    public static ImageList List => _list ??= Build();
+    public static int Index(string key)
+    {
+        _ = List;
+        if (key != null && Map.TryGetValue(key, out var i)) return i;
+        return Map.TryGetValue("default", out var d) ? d : 0;
+    }
+
+    static ImageList Build()
+    {
+        var il = new ImageList { ImageSize = new Size(18, 18), ColorDepth = ColorDepth.Depth32Bit };
+
+        void Add(string key, Action<Graphics> draw)
+        {
+            var bmp = new Bitmap(18, 18);
+            using (var g = Graphics.FromImage(bmp)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.Transparent); draw(g); }
+            Map[key] = il.Images.Count; il.Images.Add(bmp);
+        }
+
+        Add("blank", _ => { });
+        Add("Folder", DrawFolder);
+        Add("disk", DrawDisk);
+        Add("Word", g => DrawDoc(g, Color.FromArgb(0x2B, 0x6C, 0xD4)));
+        Add("PowerPoint", g => DrawDoc(g, Color.FromArgb(0xD2, 0x47, 0x26)));
+        Add("Excel", g => DrawDoc(g, Color.FromArgb(0x1F, 0x8A, 0x4C)));
+        Add("PDF", g => DrawDoc(g, Color.FromArgb(0xD1, 0x40, 0x3A)));
+        Add("Image", g => DrawDoc(g, Color.FromArgb(0x2A, 0xA7, 0xA0)));
+        Add("Email", g => DrawDoc(g, Color.FromArgb(0x8A, 0x93, 0xA0)));
+        Add("Text", g => DrawDoc(g, Color.FromArgb(0x9A, 0xA5, 0xB1)));
+        Add("CAD / BIM", g => DrawDoc(g, Color.FromArgb(0xD9, 0x8A, 0x2B)));
+        Add("Zip", g => DrawDoc(g, Color.FromArgb(0xB0, 0x8A, 0x3A)));
+        Add("default", g => DrawDoc(g, Color.FromArgb(0x9A, 0xA5, 0xB1)));
+        return il;
+    }
+
+    static void DrawFolder(Graphics g)
+    {
+        using var tab = new SolidBrush(Color.FromArgb(0xC9, 0x9A, 0x2E));
+        using var body = new SolidBrush(Color.FromArgb(0xEA, 0xB9, 0x3F));
+        using var pen = new Pen(Color.FromArgb(0xA8, 0x80, 0x24));
+        g.FillRectangle(tab, new Rectangle(2, 3, 8, 4));
+        var r = new Rectangle(1, 6, 16, 10);
+        g.FillRectangle(body, r);
+        g.DrawRectangle(pen, r);
+    }
+
+    static void DrawDoc(Graphics g, Color accent)
+    {
+        var page = new Rectangle(3, 2, 12, 14);
+        using var white = new SolidBrush(Color.FromArgb(0xF2, 0xF4, 0xF7));
+        using var bar = new SolidBrush(accent);
+        using var fold = new SolidBrush(Color.FromArgb(0xD5, 0xDB, 0xE2));
+        using var pen = new Pen(Color.FromArgb(0x55, 0x60, 0x70));
+        g.FillRectangle(white, page);
+        g.FillRectangle(bar, new Rectangle(3, 2, 12, 3));
+        g.FillPolygon(fold, new[] { new Point(11, 2), new Point(15, 2), new Point(15, 6) });
+        g.DrawRectangle(pen, page);
+    }
+
+    static void DrawDisk(Graphics g)
+    {
+        var r = new Rectangle(2, 4, 14, 10);
+        using var b = new SolidBrush(Color.FromArgb(0x5A, 0x63, 0x70));
+        using var slot = new SolidBrush(Color.FromArgb(0x8A, 0x97, 0xA6));
+        using var pen = new Pen(Color.FromArgb(0x3A, 0x42, 0x4D));
+        g.FillRectangle(b, r);
+        g.DrawRectangle(pen, r);
+        g.FillRectangle(slot, new Rectangle(10, 6, 4, 2));
+    }
 }

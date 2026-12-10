@@ -278,7 +278,7 @@ class ServerActivity : BaseActivity() {
     private fun fileRow(p: String, b: Long, m: Long, badge: String, net: Boolean) {
         val r = Ui.card(this)
         r.addView(Ui.text(this, (if (p.endsWith(".msg", true)) "✉ " else "📄 ") + p.substringAfterLast('\\'), 14f))
-        r.addView(Ui.text(this, "$badge · ${if (m > 0) SimpleDateFormat("dd MMM yyyy", Locale.UK).format(Date(m)) else ""} · %.1f MB".format(b / 1e6), 11f, if (badge.contains("⚠")) Ui.AMBER else if (net) 0xFF9FD0FF.toInt() else Ui.MUTED))
+        r.addView(Ui.text(this, "$badge · ${if (m > 0) SimpleDateFormat("dd MMM yyyy", Locale.UK).format(Date(m)) else ""} · %.1f MB".format(b / 1e6), 11f, if (badge.contains("⚠")) Ui.AMBER else if (net) Ui.SERVER else Ui.LOCAL))
         r.addView(Ui.text(this, p.substringBeforeLast('\\'), 10.5f, Ui.MUTED))
         r.setOnClickListener { get(p, b, m, net) { f, u -> openDefault(f, u) } }
         r.setOnLongClickListener { menu(p, b, m, net); true }
@@ -301,7 +301,7 @@ class ServerActivity : BaseActivity() {
                 body.addView(Ui.text(c, "📂 YOUR PROJECTS · sent by your PC", 11f, Ui.MUTED, true).apply { setPadding(2, Ui.dp(c, 6), 0, Ui.dp(c, 6)) })
                 for (pr in projs) body.addView(Ui.card(c).apply {
                     addView(Ui.text(c, "📁 ${pr.code}${if (pr.name.isNotBlank() && !pr.name.equals(pr.code, true)) " · ${pr.name}" else ""}", 15f, Ui.TEXT, true))
-                    for (fo in pr.folders) addView(Ui.text(c, (if (fo.server) "🏢 " else "💻 ") + fo.path + (if (fo.server) "   ⟳ live" else "") + (if (fo.role.isNotBlank() && fo.role != "Other") " · ${fo.role}" else ""), 12.5f, if (fo.server) 0xFF9FD0FF.toInt() else Ui.MUTED).apply {
+                    for (fo in pr.folders) addView(Ui.text(c, (if (fo.server) "🏢 " else "💻 ") + fo.path + (if (fo.server) "   ⟳ live" else "") + (if (fo.role.isNotBlank() && fo.role != "Other") " · ${fo.role}" else ""), 12.5f, if (fo.server) Ui.SERVER else Ui.LOCAL).apply {
                         setPadding(0, Ui.dp(c, 6), 0, 0)
                         setOnClickListener { if (fo.server) live(fo.path) else browse(fo.path) }
                     })
@@ -313,7 +313,7 @@ class ServerActivity : BaseActivity() {
                 val k = "$drive\\"
                 val n = tops[k] ?: 0
                 body.addView(Ui.card(c).apply {
-                    addView(Ui.text(c, "🏢  $drive  ·  " + (if (n > 0) "%,d indexed · browse live".format(n) else "browse live (not indexed)"), 15f, Ui.TEXT, true))
+                    addView(Ui.text(c, "🏢  $drive  ·  " + (if (n > 0) "%,d indexed · browse live".format(n) else "browse live (not indexed)"), 15f, Ui.SERVER, true))
                     addView(Ui.text(c, "Server · official (MZA DC) · $unc", 11f, Ui.MUTED))
                     setOnClickListener { if (n > 0) browse(k) else live(k) }   // not indexed → go straight to a live look
                 }, Ui.lp(top = Ui.dp(c, 6)))
@@ -323,7 +323,7 @@ class ServerActivity : BaseActivity() {
             for ((k, n) in tops.entries.sortedBy { if (ServerAccess.isServer(c, it.key)) 0 else 1 }) {
                 if (ServerAccess.isServer(c, k)) continue
                 body.addView(Ui.card(c).apply {
-                    addView(Ui.text(c, "💻  $k  ·  %,d files".format(n), 15f, Ui.TEXT, true))
+                    addView(Ui.text(c, "💻  $k  ·  %,d files".format(n), 15f, Ui.LOCAL, true))
                     addView(Ui.text(c, "Local copy (on your PC)", 11f, Ui.MUTED))
                     setOnClickListener { browse(k) }
                 }, Ui.lp(top = Ui.dp(c, 6)))

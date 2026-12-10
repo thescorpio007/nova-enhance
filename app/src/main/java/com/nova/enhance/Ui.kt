@@ -54,6 +54,9 @@ object Ui {
      * (“⏱ 0:35  ⏳ Asking your PC…”), the line turns amber after 30 s, and after 20 quiet seconds “still working, not stuck”. Designed by A.HAMROUNI
      */
     const val AMBER = 0xFFFFD27A.toInt()
+    // location colours — matched to the PC Explorer code: 🏢 server = red, 💻 local = green
+    const val SERVER = 0xFFFF6A5A.toInt()
+    const val LOCAL = 0xFF3ECF84.toInt()
 
     fun thinking(tv: TextView): TextView {
         val h = android.os.Handler(android.os.Looper.getMainLooper())
