@@ -581,7 +581,8 @@ static class Server
         switch (p)
         {
             case "/api/ping":
-                return new JsonObject { ["ok"] = true, ["build"] = Program.Build, ["ai"] = Ai.LabelOf(Ai.Current()) ?? "", ["lang"] = Store.TrLang, ["langLabel"] = Modes.LangLabel(), ["sign"] = Program.Sign, ["cellReview"] = Store.Bool("win_xl_review", true) };
+                // Badge shows the AI that will actually run the panel's enhancement (the "Text enhancement" feature — 1.4), not just the default AI.
+                return new JsonObject { ["ok"] = true, ["build"] = Program.Build, ["ai"] = Ai.LabelOf(Ai.ForFeature("enhance") ?? Ai.Current()) ?? "", ["lang"] = Store.TrLang, ["langLabel"] = Modes.LangLabel(), ["sign"] = Program.Sign, ["cellReview"] = Store.Bool("win_xl_review", true) };
             case "/api/langs":
             {
                 var a = new JsonArray();
@@ -594,18 +595,23 @@ static class Server
                 if (text.Trim().Length == 0) return new JsonObject { ["error"] = "Select some text first" };
                 var mode = S(r, "mode"); if (mode.Length == 0) mode = "grammar";
                 if (S(r, "lang").Length > 0) Store.TrLang = S(r, "lang");
-                var prov = Ai.Current() ?? throw new AiException("Add an AI key in Nova Enhance → Settings → AI & API keys");
+                // Honour Settings 1.4 "AI for each feature" → Text enhancement (e.g. Groq), like the Ctrl+Shift+E popup does.
+                var prov = Ai.ForFeature("enhance") ?? Ai.Current() ?? throw new AiException("Add an AI key in Nova Enhance → Settings → AI & API keys");
+                using var _feat = Ai.For("enhance");
                 using var _ = Log.Doing($"Office panel · {Modes.Label(mode)} ({S(r, "host")})");
                 var outText = await Ai.Enhance(prov, mode, text, CancellationToken.None);
+                var used = Ai.LastBy.Length > 0 ? Ai.LastBy : prov.Label;
                 if (!AdminLock.InSandbox) { History.SaveOriginal(mode, text, outText); History.Add("enhance", prov.Id, Store.Model(prov.Id), mode, text, outText); }
-                return new JsonObject { ["result"] = outText, ["label"] = Modes.Label(mode), ["ai"] = prov.Label };
+                return new JsonObject { ["result"] = outText, ["label"] = Modes.Label(mode), ["ai"] = used };
             }
             case "/api/cells":
             {
                 // Excel: a batch of cells (the panel sends up to ~25 at a time and shows the progress).
                 var mode = S(r, "mode"); if (mode.Length == 0) mode = "grammar";
                 if (S(r, "lang").Length > 0) Store.TrLang = S(r, "lang");
-                var prov = Ai.Current() ?? throw new AiException("Add an AI key in Nova Enhance → Settings → AI & API keys");
+                // Excel cells follow the same "Text enhancement" AI as the rest of the panel (Settings 1.4).
+                var prov = Ai.ForFeature("enhance") ?? Ai.Current() ?? throw new AiException("Add an AI key in Nova Enhance → Settings → AI & API keys");
+                using var _feat = Ai.For("enhance");
                 var list = new List<(string, string)>();
                 foreach (var it in r["items"] as JsonArray ?? new JsonArray())
                     if (it is JsonObject jo && S(jo, "id").Length > 0 && S(jo, "text").Trim().Length > 0) list.Add((S(jo, "id"), S(jo, "text")));
@@ -616,7 +622,7 @@ static class Server
                 foreach (var (id, text) in list)
                     outArr.Add(new JsonObject { ["id"] = id, ["result"] = got.TryGetValue(id, out var t) ? t : null });
                 if (!AdminLock.InSandbox) History.Add("enhance", prov.Id, Store.Model(prov.Id), mode, $"Excel · {list.Count} cells", $"{got.Count} answered");
-                return new JsonObject { ["items"] = outArr, ["label"] = Modes.Label(mode), ["ai"] = prov.Label };
+                return new JsonObject { ["items"] = outArr, ["label"] = Modes.Label(mode), ["ai"] = Ai.LastBy.Length > 0 ? Ai.LastBy : prov.Label };
             }
             case "/api/cellsoriginal":
             {
@@ -675,6 +681,7 @@ static class Server
             case "/api/summarize":
             {
                 using var _ = Log.Doing("Office panel · summarise email");
+                using var _feat = Ai.For("email");   // Settings 1.4 → 💬 Talk about this email
                 using var privateWork = Ai.Private();
                 var body = S(r, "text"); if (body.Length > 12000) body = body[..12000];
                 var a = await Ai.Chat("Summarise this email for a busy professional in 3–6 short bullet points: what is asked, decisions, dates and deadlines, attachments mentioned. Reply in English unless the email is in Arabic or French." + Modes.ProfileNote(),
@@ -685,6 +692,7 @@ static class Server
             case "/api/draft":
             {
                 using var _ = Log.Doing("Office panel · draft reply");
+                using var _feat = Ai.For("email");   // Settings 1.4 → 💬 Talk about this email
                 using var privateWork = Ai.Private();
                 var body = S(r, "text"); if (body.Length > 8000) body = body[..8000];
                 var sys = "You write email replies for the user. Write ONLY the reply body: no subject line, no notes. Use the language of the email. " +
@@ -710,6 +718,7 @@ static class Server
                 if (q.Length == 0) return new JsonObject { ["error"] = "Type your question first." };
                 try
                 {
+                    using var _feat = Ai.For("email");   // Settings 1.4 → 💬 Talk about this email
                     using var _priv = Ai.Private();
                     Conversation c; lock (DraftConvs) DraftConvs.TryGetValue(key, out c);
                     var proj = Projects.ForText(subject, own + "\n" + quoted);
@@ -747,7 +756,7 @@ static class Server
                     var shown = System.Text.RegularExpressions.Regex.Replace(a, @"✍ START\s*", "✍ For your email:\n").Replace("✍ END", "").Trim();
                     var arr = new JsonArray();
                     foreach (var x in src) arr.Add(new JsonObject { ["id"] = x.Id, ["title"] = x.Title, ["path"] = x.Path });
-                    return new JsonObject { ["answer"] = shown, ["draft"] = mm.Success ? mm.Groups[1].Value : "", ["sources"] = arr, ["project"] = ns.Project?.Code ?? "", ["ai"] = Ai.LabelOf(Ai.Current()) };
+                    return new JsonObject { ["answer"] = shown, ["draft"] = mm.Success ? mm.Groups[1].Value : "", ["sources"] = arr, ["project"] = ns.Project?.Code ?? "", ["ai"] = Ai.LastBy.Length > 0 ? Ai.LastBy : Ai.LabelOf(Ai.Current()) };
                 }
                 catch (Exception ex) { return new JsonObject { ["error"] = "⚠ " + ex.Message }; }
             }
