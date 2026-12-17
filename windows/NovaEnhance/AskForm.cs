@@ -424,14 +424,13 @@ class ReadPane : Panel
         s.Controls.Clear();
         bodyBox.Clear();
         if (h == null) { Empty(); s.ResumeLayout(); return; }
-        var top = s.Add(Th.Row());
-        top.Controls.Add(Th.L(string.IsNullOrWhiteSpace(h.Subject) ? "(no subject)" : h.Subject, 13, Th.Text, true));
+        // Subject + From/To/Cc now live INSIDE the selectable text box below, so every line can be selected and copied.
+        var subject = string.IsNullOrWhiteSpace(h.Subject) ? "(no subject)" : h.Subject;
         if (h.MaybeAnswered.Length > 0) s.Add(Th.Wrap("↩ Probably answered: " + h.MaybeAnswered, 9.5f, Th.AccentText));
-        else if (!h.Sent && h.Status is "needs" or "week") top.Controls.Add(Th.L($"  waiting {h.DaysWaiting} day{(h.DaysWaiting == 1 ? "" : "s")}", 9.5f, Th.Warn, true));
+        else if (!h.Sent && h.Status is "needs" or "week") s.Add(Th.Wrap($"⏳ waiting {h.DaysWaiting} day{(h.DaysWaiting == 1 ? "" : "s")}", 9.5f, Th.Warn));
         var hdr = h.Sent ? $"From: you\nTo: {h.To}" : $"From: {h.FromName}  <{h.FromAddr}>\nTo: {h.To}";
         if (h.Cc.Length > 0) hdr += "\nCc: " + h.Cc;
         hdr += $"\n{h.Date:dddd dd MMM yyyy HH:mm}" + (MailProjects.Of(h.Id) is { Length: > 0 } pjc ? "   ·   📁 " + pjc : "") + (h.Earlier > 0 ? $"   ·   +{h.Earlier} earlier email{(h.Earlier == 1 ? "" : "s")} in this topic" : "");
-        s.Add(Th.Wrap(hdr, 9.5f, Color.FromArgb(0xC9, 0xCE, 0xD8)));
         if (h.AttNames.Length > 0)
         {
             var at = s.Add(Th.Row());
@@ -480,7 +479,17 @@ class ReadPane : Panel
 
         var text = (h.Body ?? "").Replace("\r\n", "\n").Trim();
         if (text.Length > 20000) text = text[..20000] + "\n…";
-        bodyBox.Text = text.Length > 0 ? text : "(no text)";
+        var head = subject + "\n" + hdr + "\n";
+        bodyBox.Text = head + "\n" + (text.Length > 0 ? text : "(no text)");
+        try
+        {
+            bodyBox.Select(0, subject.Length);
+            bodyBox.SelectionFont = new Font(bodyBox.Font.FontFamily, 12.5f, FontStyle.Bold);
+            bodyBox.Select(subject.Length, head.Length - subject.Length);
+            bodyBox.SelectionColor = Color.FromArgb(0xC9, 0xCE, 0xD8);
+            bodyBox.Select(0, 0);
+        }
+        catch { }
         // Right-click on the header: the same menu as the email cards.
         foreach (Control c in s.Controls) if (c is not Button) EmailMenu.Hook(c, h, pt => { EmailMenu.Show(h, this, pt, OnSummary, OnDraft, OnHandled, _ => { }); return true; });
         s.ResumeLayout();
