@@ -574,6 +574,21 @@
     // The Original box starts empty for every email; 🕘 Older still shows earlier ones on request.
 
     each("button[data-mode]", function (b) { b.onclick = function () { enhance(b.getAttribute("data-mode")); }; });
+
+    // 🖱 Nova buttons work with the mouse only: Enter/Space never fire a button (so a stray Enter
+    //    can't re-run the last action), and a button never keeps focus after you click it.
+    //    Text boxes are untouched — the "Ask about this email" box keeps Enter = send.
+    document.addEventListener("keydown", function (e) {
+      var a = document.activeElement;
+      if (a && a.tagName === "BUTTON" && (e.key === "Enter" || e.key === " " || e.key === "Spacebar" || e.keyCode === 13 || e.keyCode === 32)) {
+        e.preventDefault(); e.stopPropagation();
+      }
+    }, true);
+    document.addEventListener("click", function (e) {
+      var t = e.target;
+      while (t && t.tagName !== "BUTTON") t = t.parentElement;
+      if (t) setTimeout(function () { try { t.blur(); } catch (_) { } }, 0);
+    }, true);
     if (isExcel) {
       show("xlnote", true);
       $("xlyes").onclick = xlWholeSheet;
