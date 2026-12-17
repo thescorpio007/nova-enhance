@@ -347,8 +347,18 @@ static class MailFile
 class ReadPane : Panel
 {
     readonly Stack s;
-    readonly RichTextBox bodyBox;   // selectable, read-only — so you can pick and copy any text
+    readonly RichTextBox bodyBox;   // selectable, read-only — so you can pick and copy the body
+    RichTextBox headBox;            // always-visible, selectable header (subject + From/To/Cc + date)
     readonly Panel body;
+
+    static ContextMenuStrip CopyMenu(RichTextBox box)
+    {
+        var cm = new ContextMenuStrip();
+        cm.Items.Add("Copy", null, (_, _) => { if (box.SelectionLength > 0) box.Copy(); else try { Clipboard.SetText(box.Text); } catch { } });
+        cm.Items.Add("Select all", null, (_, _) => box.SelectAll());
+        cm.Items.Add("Copy all text", null, (_, _) => { try { if (box.Text.Length > 0) Clipboard.SetText(box.Text); } catch { } });
+        return cm;
+    }
     Microsoft.Web.WebView2.WinForms.WebView2 web;
     Button tabText, tabPreview, pics;
     Label previewNote;
@@ -424,13 +434,26 @@ class ReadPane : Panel
         s.Controls.Clear();
         bodyBox.Clear();
         if (h == null) { Empty(); s.ResumeLayout(); return; }
-        // Subject + From/To/Cc now live INSIDE the selectable text box below, so every line can be selected and copied.
         var subject = string.IsNullOrWhiteSpace(h.Subject) ? "(no subject)" : h.Subject;
-        if (h.MaybeAnswered.Length > 0) s.Add(Th.Wrap("↩ Probably answered: " + h.MaybeAnswered, 9.5f, Th.AccentText));
-        else if (!h.Sent && h.Status is "needs" or "week") s.Add(Th.Wrap($"⏳ waiting {h.DaysWaiting} day{(h.DaysWaiting == 1 ? "" : "s")}", 9.5f, Th.Warn));
         var hdr = h.Sent ? $"From: you\nTo: {h.To}" : $"From: {h.FromName}  <{h.FromAddr}>\nTo: {h.To}";
         if (h.Cc.Length > 0) hdr += "\nCc: " + h.Cc;
         hdr += $"\n{h.Date:dddd dd MMM yyyy HH:mm}" + (MailProjects.Of(h.Id) is { Length: > 0 } pjc ? "   ·   📁 " + pjc : "") + (h.Earlier > 0 ? $"   ·   +{h.Earlier} earlier email{(h.Earlier == 1 ? "" : "s")} in this topic" : "");
+        // Always-visible, SELECTABLE header (subject bold + From/To/Cc + date) — shown in both the Text and 👁 Preview tabs.
+        headBox = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, TabStop = false, BackColor = Th.Card, ForeColor = Th.Text, Font = Th.F(9.5f), DetectUrls = false, WordWrap = true, ScrollBars = RichTextBoxScrollBars.Vertical, Height = 100, Margin = new Padding(0, 0, 0, 8) };
+        headBox.ContextMenuStrip = CopyMenu(headBox);
+        headBox.Text = subject + "\n" + hdr;
+        try
+        {
+            headBox.Select(0, subject.Length);
+            headBox.SelectionFont = new Font(headBox.Font.FontFamily, 12.5f, FontStyle.Bold);
+            headBox.Select(subject.Length, headBox.TextLength - subject.Length);
+            headBox.SelectionColor = Color.FromArgb(0xC9, 0xCE, 0xD8);
+            headBox.Select(0, 0);
+        }
+        catch { }
+        s.Add(headBox, true);
+        if (h.MaybeAnswered.Length > 0) s.Add(Th.Wrap("↩ Probably answered: " + h.MaybeAnswered, 9.5f, Th.AccentText));
+        else if (!h.Sent && h.Status is "needs" or "week") s.Add(Th.Wrap($"⏳ waiting {h.DaysWaiting} day{(h.DaysWaiting == 1 ? "" : "s")}", 9.5f, Th.Warn));
         if (h.AttNames.Length > 0)
         {
             var at = s.Add(Th.Row());
@@ -479,20 +502,20 @@ class ReadPane : Panel
 
         var text = (h.Body ?? "").Replace("\r\n", "\n").Trim();
         if (text.Length > 20000) text = text[..20000] + "\n…";
-        var head = subject + "\n" + hdr + "\n";
-        bodyBox.Text = head + "\n" + (text.Length > 0 ? text : "(no text)");
+        bodyBox.Text = text.Length > 0 ? text : "(no text)";
+        // Right-click on the header: the same menu as the email cards.
+        foreach (Control c in s.Controls) if (c is not Button && c != headBox) EmailMenu.Hook(c, h, pt => { EmailMenu.Show(h, this, pt, OnSummary, OnDraft, OnHandled, _ => { }); return true; });
+        s.ResumeLayout();
+        // Size the header box to its content (kept under 150 px so the Stack doesn't treat it as a "tall" fill control).
         try
         {
-            bodyBox.Select(0, subject.Length);
-            bodyBox.SelectionFont = new Font(bodyBox.Font.FontFamily, 12.5f, FontStyle.Bold);
-            bodyBox.Select(subject.Length, head.Length - subject.Length);
-            bodyBox.SelectionColor = Color.FromArgb(0xC9, 0xCE, 0xD8);
-            bodyBox.Select(0, 0);
+            int w = Math.Max(headBox.ClientSize.Width - 6, 80);
+            var h1 = TextRenderer.MeasureText(subject, new Font(headBox.Font.FontFamily, 12.5f), new Size(w, 0), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            var h2 = TextRenderer.MeasureText(hdr, headBox.Font, new Size(w, 0), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            headBox.Height = Math.Min(Math.Max(h1.Height + h2.Height + 14, 54), 140);
+            s.PerformLayout();
         }
         catch { }
-        // Right-click on the header: the same menu as the email cards.
-        foreach (Control c in s.Controls) if (c is not Button) EmailMenu.Hook(c, h, pt => { EmailMenu.Show(h, this, pt, OnSummary, OnDraft, OnHandled, _ => { }); return true; });
-        s.ResumeLayout();
         bodyBox.SelectionStart = 0; bodyBox.ScrollToCaret();
         AutoScrollPosition = new Point(0, 0);
         Fit();
