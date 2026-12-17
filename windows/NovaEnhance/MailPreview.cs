@@ -129,7 +129,7 @@ static class MailPreview
             }
             new PreviewWindow(hit, null, 0, false) { Text = $"Nova Enhance · 👁 {name} · from {h.FromName}, {h.Date:dd MMM}" }.Show();
         }
-        catch (Exception e) { MessageBox.Show(owner, "Could not preview the attachment: " + e.Message + "\n\n(Outlook needs to be open.)", "Nova Enhance"); Log.Error("attachment preview", e); }
+        catch (Exception e) { MessageBox.Show(owner, "Could not preview the attachment: " + e.Message + (e is MovedException ? "" : "\n\n(Outlook needs to be open.)"), "Nova Enhance"); Log.Error("attachment preview", e); }
     }
 
     public static async void SaveAttachmentAs(MailHit h, string name, IWin32Window owner)
@@ -146,6 +146,6 @@ static class MailPreview
             Work.LogMail(h, "💾 Saved attachment " + Path.GetFileName(d.FileName));
             Program.Balloon("Nova Enhance", "✓ Attachment saved: " + Path.GetFileName(d.FileName));
         }
-        catch (Exception e) { MessageBox.Show(owner, "Could not save the attachment: " + e.Message + "\n\n(Outlook needs to be open.)", "Nova Enhance"); Log.Error("attachment save", e); }
+        catch (Exception e) { MessageBox.Show(owner, "Could not save the attachment: " + e.Message + (e is MovedException ? "" : "\n\n(Outlook needs to be open.)"), "Nova Enhance"); Log.Error("attachment save", e); }
     }
 }

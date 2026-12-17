@@ -322,7 +322,7 @@ static class MailFile
             Work.LogMail(h, "💾 Saved as " + Path.GetFileName(d.FileName));
             Program.Balloon("Nova Enhance", "✓ Email saved: " + Path.GetFileName(d.FileName));
         }
-        catch (Exception e) { MessageBox.Show(owner, "Could not save the email: " + e.Message + "\n\n(Outlook needs to be open.)", "Nova Enhance"); Log.Error("save msg", e); }
+        catch (Exception e) { MessageBox.Show(owner, "Could not save the email: " + e.Message + (e is MovedException ? "" : "\n\n(Outlook needs to be open.)"), "Nova Enhance"); Log.Error("save msg", e); }
     }
 
     public static void Copy(MailHit h, IWin32Window owner)
@@ -339,14 +339,15 @@ static class MailFile
             // Old copies are cleaned after a week.
             try { foreach (var old in Directory.GetDirectories(Path.Combine(Paths.Cache, "copied emails")).Where(x => Directory.GetCreationTime(x) < DateTime.Now.AddDays(-7))) Directory.Delete(old, true); } catch { }
         }
-        catch (Exception e) { MessageBox.Show(owner, "Could not copy the email: " + e.Message + "\n\n(Outlook needs to be open.)", "Nova Enhance"); Log.Error("copy msg", e); }
+        catch (Exception e) { MessageBox.Show(owner, "Could not copy the email: " + e.Message + (e is MovedException ? "" : "\n\n(Outlook needs to be open.)"), "Nova Enhance"); Log.Error("copy msg", e); }
     }
 }
 
 /// <summary>The email on the right of a wide Ask Nova window: who, attachments, ✦ summary, full text, and the buttons.</summary>
 class ReadPane : Panel
 {
-    readonly Stack s, textView;
+    readonly Stack s;
+    readonly RichTextBox bodyBox;   // selectable, read-only — so you can pick and copy any text
     readonly Panel body;
     Microsoft.Web.WebView2.WinForms.WebView2 web;
     Button tabText, tabPreview, pics;
@@ -361,9 +362,19 @@ class ReadPane : Panel
         BackColor = Th.Card; Padding = new Padding(4);
         // The whole pane scrolls: header, buttons, then the email at the full height of the pane.
         AutoScroll = true;
-        body = new Panel { Dock = DockStyle.Top, Height = 500, BackColor = Th.Card };
-        textView = new Stack { BackColor = Th.Card, Padding = new Padding(16, 6, 16, 12) };
-        body.Controls.Add(textView);
+        body = new Panel { Dock = DockStyle.Top, Height = 500, BackColor = Th.Card, Padding = new Padding(12, 6, 6, 8) };
+        bodyBox = new RichTextBox
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, TabStop = false,
+            BackColor = Th.Card, ForeColor = Th.Text, Font = Th.F(10.5f),
+            DetectUrls = false, WordWrap = true, ScrollBars = RichTextBoxScrollBars.Vertical
+        };
+        var cm = new ContextMenuStrip();
+        cm.Items.Add("Copy", null, (_, _) => { if (bodyBox.SelectionLength > 0) bodyBox.Copy(); else try { Clipboard.SetText(bodyBox.Text); } catch { } });
+        cm.Items.Add("Select all", null, (_, _) => bodyBox.SelectAll());
+        cm.Items.Add("Copy all text", null, (_, _) => { try { if (bodyBox.Text.Length > 0) Clipboard.SetText(bodyBox.Text); } catch { } });
+        bodyBox.ContextMenuStrip = cm;
+        body.Controls.Add(bodyBox);
         s = new Stack { Dock = DockStyle.Top, AutoScroll = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Th.Card, Padding = new Padding(16, 12, 16, 0) };
         Controls.Add(body);
         Controls.Add(s);
@@ -391,9 +402,9 @@ class ReadPane : Panel
     void Empty()
     {
         s.Controls.Clear();
-        textView.Controls.Clear();
+        bodyBox.Clear();
         if (web != null) web.Visible = false;
-        textView.Visible = true;
+        bodyBox.Visible = true;
         s.Add(Th.Wrap("Click an email on the left to read it here. ↑ ↓ move through the list.", 10, Th.Muted));
     }
 
@@ -411,8 +422,7 @@ class ReadPane : Panel
         s.SuspendLayout();
         foreach (Control c in s.Controls) c.Dispose();
         s.Controls.Clear();
-        foreach (Control c in textView.Controls) c.Dispose();
-        textView.Controls.Clear();
+        bodyBox.Clear();
         if (h == null) { Empty(); s.ResumeLayout(); return; }
         var top = s.Add(Th.Row());
         top.Controls.Add(Th.L(string.IsNullOrWhiteSpace(h.Subject) ? "(no subject)" : h.Subject, 13, Th.Text, true));
@@ -450,6 +460,11 @@ class ReadPane : Panel
         if (!h.Sent) btns.Controls.Add(Th.B("🙅 Not my action", () => OnNotMine?.Invoke(h)));
         btns.Controls.Add(Th.B("💾 Save as…", () => MailFile.SaveAs(h, FindForm())));
         btns.Controls.Add(Th.B("⧉ Copy as file", () => MailFile.Copy(h, FindForm())));
+        btns.Controls.Add(Th.B("📋 Copy text", () =>
+        {
+            var t = (h.Body ?? "").Replace("\r\n", "\n").Trim();
+            try { Clipboard.SetText((string.IsNullOrWhiteSpace(h.Subject) ? "" : h.Subject + "\n") + hdr + "\n\n" + t); Program.Balloon("Nova Enhance", "✓ Email text copied — paste anywhere with Ctrl+V"); } catch { }
+        }));
 
         // Text | 👁 Preview (Preview first).
         var tabs = s.Add(Th.Row(false));
@@ -465,11 +480,11 @@ class ReadPane : Panel
 
         var text = (h.Body ?? "").Replace("\r\n", "\n").Trim();
         if (text.Length > 20000) text = text[..20000] + "\n…";
-        textView.Add(Th.Wrap(text.Length > 0 ? text : "(no text)", 10.5f, Th.Text));
+        bodyBox.Text = text.Length > 0 ? text : "(no text)";
         // Right-click on the header: the same menu as the email cards.
         foreach (Control c in s.Controls) if (c is not Button) EmailMenu.Hook(c, h, pt => { EmailMenu.Show(h, this, pt, OnSummary, OnDraft, OnHandled, _ => { }); return true; });
         s.ResumeLayout();
-        textView.AutoScrollPosition = new Point(0, 0);
+        bodyBox.SelectionStart = 0; bodyBox.ScrollToCaret();
         AutoScrollPosition = new Point(0, 0);
         Fit();
         Switch();
@@ -479,23 +494,23 @@ class ReadPane : Panel
     {
         Th.SetChip(tabText, !preview); Th.SetChip(tabPreview, preview);
         var h = Mail;
-        if (!preview || h == null) { if (web != null) web.Visible = false; textView.Visible = true; return; }
+        if (!preview || h == null) { if (web != null) web.Visible = false; bodyBox.Visible = true; return; }
         try
         {
             if (web != null) web.Visible = false;   // never an old email under the new one
-            textView.Visible = true;
+            bodyBox.Visible = true;
             previewNote.Text = "Opening the formatted email…";
             var file = await MailPreview.Render(h);
             if (h != Mail || !preview) return;
-            if (file == null) { if (web != null) web.Visible = false; previewNote.Text = "Open Outlook to see the formatted email — here is the text."; preview = false; Th.SetChip(tabText, true); Th.SetChip(tabPreview, false); textView.Visible = true; return; }
+            if (file == null) { if (web != null) web.Visible = false; previewNote.Text = "Open Outlook to see the formatted email — here is the text."; preview = false; Th.SetChip(tabText, true); Th.SetChip(tabPreview, false); bodyBox.Visible = true; return; }
             await EnsureWeb();
-            if (web == null) { textView.Visible = true; return; }
-            web.Visible = true; textView.Visible = false; web.BringToFront();
+            if (web == null) { bodyBox.Visible = true; return; }
+            web.Visible = true; bodyBox.Visible = false; web.BringToFront();
             web.CoreWebView2.Navigate(new Uri(file).AbsoluteUri);
             previewNote.Text = "";
         }
-        catch (MovedException e) { if (web != null) web.Visible = false; previewNote.Text = e.Message; textView.Visible = true; preview = false; Th.SetChip(tabText, true); Th.SetChip(tabPreview, false); }
-        catch (Exception e) { if (web != null) web.Visible = false; previewNote.Text = "⚠ " + e.Message; textView.Visible = true; Log.Error("mail preview", e); }
+        catch (MovedException e) { if (web != null) web.Visible = false; previewNote.Text = e.Message; bodyBox.Visible = true; preview = false; Th.SetChip(tabText, true); Th.SetChip(tabPreview, false); }
+        catch (Exception e) { if (web != null) web.Visible = false; previewNote.Text = "⚠ " + e.Message; bodyBox.Visible = true; Log.Error("mail preview", e); }
     }
 
     async Task EnsureWeb()
