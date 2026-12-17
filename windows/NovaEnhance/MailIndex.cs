@@ -120,9 +120,41 @@ static class Outlook
     static dynamic FindByContent(dynamic ns, string entry)
     {
         var row = MailIndex.ByEntry(entry);
-        if (row == null || string.IsNullOrWhiteSpace(row.Subject)) return null;
+        if (row == null) return null;
+        string msgid = (row.Msgid ?? "").Trim();
+        string subject = row.Subject ?? "";
         var want = row.Date;
-        var filter = "@SQL=\"urn:schemas:httpmail:subject\" = '" + row.Subject.Replace("'", "''") + "'";
+        if (msgid.Length == 0 && string.IsNullOrWhiteSpace(subject)) return null;
+
+        // 1) Everything already open in Outlook (your mailbox + the archives you have open).
+        var hit = SearchOpenStores(ns, msgid, subject, want, entry);
+        if (hit != null) return hit;
+
+        // 2) Closed .pst archives Nova can discover (Documents\Outlook Files + next to your open archives):
+        //    open each, search it, keep the one that has the email open so it can be saved/copied, close the rest.
+        try
+        {
+            foreach (var a in Archives.Find())
+            {
+                if (a.Added || !File.Exists(a.Path)) continue;   // a.Added = already open/tracked → covered by step 1
+                dynamic st = OpenPst(ns, a.Path);
+                if (st == null) continue;
+                string sid = ""; dynamic root = null;
+                try { sid = Convert.ToString(st.StoreID) ?? ""; } catch { }
+                try { root = st.GetRootFolder(); } catch { }
+                var h2 = (root != null && sid.Length > 0) ? Scan(ns, root, 0, msgid, subject, want, entry, sid) : null;
+                Release(root);
+                if (h2 != null) { Log.Warn("archives", "found in closed archive, kept open: " + a.Path); Release(st); return h2; }
+                try { dynamic r2 = st.GetRootFolder(); ns.RemoveStore(r2); Release(r2); } catch (Exception e) { Log.Warn("archives", "close after search: " + e.Message); }
+                Release(st);
+            }
+        }
+        catch (Exception e) { Log.Warn("archives", "closed-archive search: " + e.Message); }
+        return null;
+    }
+
+    static dynamic SearchOpenStores(dynamic ns, string msgid, string subject, DateTime want, string oldEntry)
+    {
         dynamic stores = null;
         try
         {
@@ -137,7 +169,7 @@ static class Outlook
                     try { sid = Convert.ToString(st.StoreID) ?? ""; } catch { }
                     try { root = st.GetRootFolder(); } catch { }
                     if (root == null || sid.Length == 0) continue;
-                    var hit = ScanFolder(ns, root, 0, filter, want, entry, sid);
+                    var hit = Scan(ns, root, 0, msgid, subject, want, oldEntry, sid);
                     if (hit != null) return hit;
                 }
                 catch { }
@@ -149,31 +181,40 @@ static class Outlook
         return null;
     }
 
-    static dynamic ScanFolder(dynamic ns, dynamic folder, int depth, string filter, DateTime want, string oldEntry, string sid)
+    /// <summary>Open a .pst and return its Store (left open); null if it could not be opened.</summary>
+    static dynamic OpenPst(dynamic ns, string path)
     {
-        if (depth > 8) return null;
+        try { ns.AddStore(path); } catch { return null; }
+        dynamic stores = null;
         try
         {
-            dynamic t = folder.GetTable(filter); dynamic cols = t.Columns;
-            cols.RemoveAll(); cols.Add("EntryID"); cols.Add("ReceivedTime"); cols.Add("SentOn");
-            while (!(bool)t.EndOfTable)
+            stores = ns.Stores;
+            for (int i = 1; i <= (int)stores.Count; i++)
             {
-                var arr = (object[,])t.GetArray(2000);
-                int r0 = arr.GetLowerBound(0), r1 = arr.GetUpperBound(0), k = arr.GetLowerBound(1);
-                for (int r = r0; r <= r1; r++)
-                {
-                    var e = arr[r, k] as string; if (string.IsNullOrEmpty(e)) continue;
-                    DateTime d = arr[r, k + 1] is DateTime dr ? dr : (arr[r, k + 2] is DateTime ds ? ds : DateTime.MinValue);
-                    bool ok = want == DateTime.MinValue || (d != DateTime.MinValue && Math.Abs((d - want).TotalMinutes) <= 2);
-                    if (!ok) continue;
-                    Release(t);
-                    try { var it = ns.GetItemFromID(e, sid); try { MailIndex.SetMoved(oldEntry, e, sid); } catch { } return it; }
-                    catch { return null; }
-                }
+                dynamic st = stores.Item(i);
+                try { if (Outlook.S(() => st.FilePath).Equals(path, StringComparison.OrdinalIgnoreCase)) return st; } catch { }
+                Release(st);
             }
-            Release(t);
         }
         catch { }
+        finally { Release(stores); }
+        return null;
+    }
+
+    /// <summary>In one store's folder tree: match by Message-ID first (exact), then by subject + sent/received time (±2 min).</summary>
+    static dynamic Scan(dynamic ns, dynamic folder, int depth, string msgid, string subject, DateTime want, string oldEntry, string sid)
+    {
+        if (depth > 8) return null;
+        if (msgid.Length > 0)
+        {
+            var e = TableFind(folder, "@SQL=\"urn:schemas:httpmail:messageid\" = '" + msgid.Replace("'", "''") + "'", want, false);
+            if (e != null) return Relink(ns, oldEntry, e, sid);
+        }
+        if (!string.IsNullOrWhiteSpace(subject))
+        {
+            var e = TableFind(folder, "@SQL=\"urn:schemas:httpmail:subject\" = '" + subject.Replace("'", "''") + "'", want, true);
+            if (e != null) return Relink(ns, oldEntry, e, sid);
+        }
         dynamic subs = null;
         try
         {
@@ -181,7 +222,7 @@ static class Outlook
             for (int j = 1; j <= c; j++)
             {
                 dynamic s = null;
-                try { s = subs.Item(j); var hit = ScanFolder(ns, s, depth + 1, filter, want, oldEntry, sid); if (hit != null) return hit; }
+                try { s = subs.Item(j); var hit = Scan(ns, s, depth + 1, msgid, subject, want, oldEntry, sid); if (hit != null) return hit; }
                 catch { }
                 finally { if (s != null) Release(s); }
             }
@@ -189,6 +230,39 @@ static class Outlook
         catch { }
         finally { Release(subs); }
         return null;
+    }
+
+    static string TableFind(dynamic folder, string filter, DateTime want, bool checkTime)
+    {
+        try
+        {
+            dynamic t = folder.GetTable(filter); dynamic cols = t.Columns;
+            cols.RemoveAll(); cols.Add("EntryID"); cols.Add("ReceivedTime"); cols.Add("SentOn");
+            try
+            {
+                while (!(bool)t.EndOfTable)
+                {
+                    var arr = (object[,])t.GetArray(2000);
+                    int r0 = arr.GetLowerBound(0), r1 = arr.GetUpperBound(0), k = arr.GetLowerBound(1);
+                    for (int r = r0; r <= r1; r++)
+                    {
+                        var e = arr[r, k] as string; if (string.IsNullOrEmpty(e)) continue;
+                        if (!checkTime || want == DateTime.MinValue) return e;
+                        DateTime d = arr[r, k + 1] is DateTime dr ? dr : (arr[r, k + 2] is DateTime ds ? ds : DateTime.MinValue);
+                        if (d != DateTime.MinValue && Math.Abs((d - want).TotalMinutes) <= 2) return e;
+                    }
+                }
+            }
+            finally { Release(t); }
+        }
+        catch { }
+        return null;
+    }
+
+    static dynamic Relink(dynamic ns, string oldEntry, string e, string sid)
+    {
+        try { var it = ns.GetItemFromID(e, sid); try { MailIndex.SetMoved(oldEntry, e, sid); } catch { } return it; }
+        catch { return null; }
     }
 
     public static string S(Func<object> f)
@@ -371,7 +445,7 @@ static class Me
 class MailHit
 {
     public long Id;
-    public string Entry, StoreId, Conv, Folder, FromName, FromAddr, To, Cc, ToAddr, CcAddr, Subject, Body, AttNames;
+    public string Entry, StoreId, Conv, Folder, FromName, FromAddr, To, Cc, ToAddr, CcAddr, Subject, Body, AttNames, Msgid;
     public bool Sent, Unread, IsDraft;   // IsDraft: the email you are writing now (not sent yet)
     public int Importance;
     public DateTime Date;
@@ -635,6 +709,9 @@ static class MailIndex
         // Which Outlook folder each email came from (for the folder list in Settings and leaving folders out).
         try { Exec(c, "ALTER TABLE mail ADD COLUMN fid TEXT;"); } catch { }
         Exec(c, "CREATE INDEX IF NOT EXISTS mail_fid ON mail(fid);");
+        // 📨 The one id Outlook never changes, even when it archives or moves the email — used to re-find it exactly.
+        try { Exec(c, "ALTER TABLE mail ADD COLUMN msgid TEXT;"); } catch { }
+        Exec(c, "CREATE INDEX IF NOT EXISTS mail_msgid ON mail(msgid);");
         Exec(c, "CREATE TABLE IF NOT EXISTS folders(fid TEXT PRIMARY KEY, store TEXT, store_name TEXT, path TEXT, total INTEGER, seen INTEGER);");
         try
         {
@@ -1569,6 +1646,8 @@ static class MailIndex
         string body = Outlook.S(() => it.Body);
         if (body.Length > 40000) body = body[..40000];
         string conv = Outlook.S(() => it.ConversationID);
+        string msgid = "";
+        try { dynamic pa = it.PropertyAccessor; try { msgid = Convert.ToString(pa.GetProperty("http://schemas.microsoft.com/mapi/proptag/0x1035001F")) ?? ""; } catch { } Outlook.Release(pa); } catch { }
         bool unread = false; int imp = 1, flag = 0;
         try { unread = (bool)it.UnRead; } catch { }
         try { imp = (int)it.Importance; } catch { }
@@ -1612,12 +1691,12 @@ static class MailIndex
         var at = attText.ToString();
         if (at.Length > 60000) at = at[..60000];
 
-        Exec(c, @"INSERT OR IGNORE INTO mail(entry,store,conv,folder,sent,date,from_name,from_addr,to_list,cc_list,to_addr,cc_addr,subject,body,att_names,att_text,unread,importance,flagged,fid)
-                  VALUES($e,$s,$cv,$f,$sent,$d,$fn,$fa,$to,$cc,$toa,$cca,$sub,$body,$an,$at,$u,$imp,$fl,$fid)",
+        Exec(c, @"INSERT OR IGNORE INTO mail(entry,store,conv,folder,sent,date,from_name,from_addr,to_list,cc_list,to_addr,cc_addr,subject,body,att_names,att_text,unread,importance,flagged,fid,msgid)
+                  VALUES($e,$s,$cv,$f,$sent,$d,$fn,$fa,$to,$cc,$toa,$cca,$sub,$body,$an,$at,$u,$imp,$fl,$fid,$mid)",
             ("$e", entry), ("$s", storeId), ("$cv", conv), ("$f", folder), ("$sent", sent ? 1 : 0), ("$d", ms), ("$fid", fid),
             ("$fn", fromName), ("$fa", fromAddr), ("$to", string.Join("; ", to)), ("$cc", string.Join("; ", cc)),
             ("$toa", string.Join("; ", toA)), ("$cca", string.Join("; ", ccA)), ("$sub", subject), ("$body", body),
-            ("$an", string.Join("; ", attNames)), ("$at", at), ("$u", unread ? 1 : 0), ("$imp", imp), ("$fl", flag));
+            ("$an", string.Join("; ", attNames)), ("$at", at), ("$u", unread ? 1 : 0), ("$imp", imp), ("$fl", flag), ("$mid", msgid));
         if (Fts)
         {
             var id = Scalar(c, "SELECT id FROM mail WHERE entry=$e", ("$e", entry));
@@ -1914,7 +1993,7 @@ static class MailIndex
         {
             using var c = Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT id,entry,store,conv,folder,sent,date,from_name,from_addr,to_list,cc_list,to_addr,cc_addr,subject,body,att_names,unread,importance FROM mail WHERE entry=$e LIMIT 1";
+            cmd.CommandText = "SELECT id,entry,store,conv,folder,sent,date,from_name,from_addr,to_list,cc_list,to_addr,cc_addr,subject,body,att_names,unread,importance,msgid FROM mail WHERE entry=$e LIMIT 1";
             cmd.Parameters.AddWithValue("$e", entry ?? "");
             using var r = cmd.ExecuteReader();
             if (!r.Read()) return null;
@@ -1924,7 +2003,7 @@ static class MailIndex
                 Id = r.GetInt64(0), Entry = Str(1), StoreId = Str(2), Conv = Str(3), Folder = Str(4), Sent = r.GetInt64(5) == 1,
                 Date = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(6)).LocalDateTime,
                 FromName = Str(7), FromAddr = Str(8), To = Str(9), Cc = Str(10), ToAddr = Str(11), CcAddr = Str(12),
-                Subject = Str(13), Body = Str(14), AttNames = Str(15), Unread = r.GetInt64(16) == 1, Importance = (int)r.GetInt64(17)
+                Subject = Str(13), Body = Str(14), AttNames = Str(15), Unread = r.GetInt64(16) == 1, Importance = (int)r.GetInt64(17), Msgid = Str(18)
             };
         }
         catch { return null; }
