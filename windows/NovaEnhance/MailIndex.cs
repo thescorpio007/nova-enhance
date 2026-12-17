@@ -100,6 +100,9 @@ static class Outlook
             }
             catch { }
             finally { Release(stores); }
+            // Last resort: Outlook changes an email's ID when it moves it into an archive, so the ID is gone.
+            // Search every OPEN store/archive for the same email by subject + sent/received time, and re-link it.
+            try { var byContent = FindByContent(ns, entry); if (byContent != null) return byContent; } catch (Exception ce) { Log.Warn("archives", "content find: " + ce.Message); }
             if (first.Message.Contains("cannot be found", StringComparison.OrdinalIgnoreCase) || first.Message.Contains("could not be found", StringComparison.OrdinalIgnoreCase))
                 throw new MovedException();
             var m = Regex.Match(first.Message, @"[A-Za-z]:\\[^""]+?\.(pst|ost)", RegexOptions.IgnoreCase);
@@ -107,6 +110,85 @@ static class Outlook
                 throw new InvalidOperationException($"This email was in “{Path.GetFileName(m.Value)}”, which was renamed or moved. Open the renamed archive in Outlook (File → Open & Export → Open Outlook Data File) or in Nova's 📂 Archive reader, then try again — Nova will link it by itself.", first);
             throw;
         }
+    }
+
+    /// <summary>
+    /// An email moved into an archive gets a NEW Outlook ID, so the stored ID no longer resolves. Here we re-find it the way
+    /// Outlook's own search does — by its subject, in every store/archive currently open — and match it to the saved email by
+    /// its sent/received time (same email keeps the same time). On a match, we cache the new ID so next time is instant.
+    /// </summary>
+    static dynamic FindByContent(dynamic ns, string entry)
+    {
+        var row = MailIndex.ByEntry(entry);
+        if (row == null || string.IsNullOrWhiteSpace(row.Subject)) return null;
+        var want = row.Date;
+        var filter = "@SQL=\"urn:schemas:httpmail:subject\" = '" + row.Subject.Replace("'", "''") + "'";
+        dynamic stores = null;
+        try
+        {
+            stores = ns.Stores;
+            int n = (int)stores.Count;
+            for (int i = 1; i <= n; i++)
+            {
+                dynamic st = null, root = null; string sid = "";
+                try
+                {
+                    st = stores.Item(i);
+                    try { sid = Convert.ToString(st.StoreID) ?? ""; } catch { }
+                    try { root = st.GetRootFolder(); } catch { }
+                    if (root == null || sid.Length == 0) continue;
+                    var hit = ScanFolder(ns, root, 0, filter, want, entry, sid);
+                    if (hit != null) return hit;
+                }
+                catch { }
+                finally { Release(root); Release(st); }
+            }
+        }
+        catch { }
+        finally { Release(stores); }
+        return null;
+    }
+
+    static dynamic ScanFolder(dynamic ns, dynamic folder, int depth, string filter, DateTime want, string oldEntry, string sid)
+    {
+        if (depth > 8) return null;
+        try
+        {
+            dynamic t = folder.GetTable(filter); dynamic cols = t.Columns;
+            cols.RemoveAll(); cols.Add("EntryID"); cols.Add("ReceivedTime"); cols.Add("SentOn");
+            while (!(bool)t.EndOfTable)
+            {
+                var arr = (object[,])t.GetArray(2000);
+                int r0 = arr.GetLowerBound(0), r1 = arr.GetUpperBound(0), k = arr.GetLowerBound(1);
+                for (int r = r0; r <= r1; r++)
+                {
+                    var e = arr[r, k] as string; if (string.IsNullOrEmpty(e)) continue;
+                    DateTime d = arr[r, k + 1] is DateTime dr ? dr : (arr[r, k + 2] is DateTime ds ? ds : DateTime.MinValue);
+                    bool ok = want == DateTime.MinValue || (d != DateTime.MinValue && Math.Abs((d - want).TotalMinutes) <= 2);
+                    if (!ok) continue;
+                    Release(t);
+                    try { var it = ns.GetItemFromID(e, sid); try { MailIndex.SetMoved(oldEntry, e, sid); } catch { } return it; }
+                    catch { return null; }
+                }
+            }
+            Release(t);
+        }
+        catch { }
+        dynamic subs = null;
+        try
+        {
+            subs = folder.Folders; int c = (int)subs.Count;
+            for (int j = 1; j <= c; j++)
+            {
+                dynamic s = null;
+                try { s = subs.Item(j); var hit = ScanFolder(ns, s, depth + 1, filter, want, oldEntry, sid); if (hit != null) return hit; }
+                catch { }
+                finally { if (s != null) Release(s); }
+            }
+        }
+        catch { }
+        finally { Release(subs); }
+        return null;
     }
 
     public static string S(Func<object> f)
