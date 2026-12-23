@@ -334,16 +334,19 @@ class SendCheckForm : NovaForm
         grid.Controls.Add(checks, 2, 1);
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.FromArgb(0x0E, 0x11, 0x17), Padding = new Padding(20, 12, 20, 8) };
-        sendChecked = Th.B("✓ Send the checked version", () => Send(true), true);
-        sendChecked.BackColor = Color.FromArgb(0x1E, 0x7A, 0x4C); sendChecked.Enabled = false;
+        // Your original is the main (green) choice; the checked version is the secondary button.
+        var sendMine = Th.B("✓ Send my original", () => Send(false), true);
+        sendMine.BackColor = Color.FromArgb(0x1E, 0x7A, 0x4C);
+        bottom.Controls.Add(sendMine);
+        sendChecked = Th.B("Send the checked version", () => Send(true));
+        sendChecked.Enabled = false;
         bottom.Controls.Add(sendChecked);
-        bottom.Controls.Add(Th.B("Send my original", () => Send(false)));
         bottom.Controls.Add(Th.B("✎ Back to Outlook to edit", Back));
         bottom.Controls.Add(Th.B("📎 Attach a file…", Attach));
         anyway = Th.B("✦ Check with my AI anyway", async () => await RunAi(quick.Any(c => c.Level != "ok" && !c.Title.Contains("Private"))), true);
         anyway.Visible = false;
         bottom.Controls.Add(anyway);
-        var hint = Th.L("Enter = send checked · Esc = back to edit · " + Program.Sign, 8.5f, Th.Muted); hint.Margin = new Padding(16, 10, 0, 0);
+        var hint = Th.L("Enter = send your original · Esc = back to edit · a confirm box appears first · " + Program.Sign, 8.5f, Th.Muted); hint.Margin = new Padding(16, 10, 0, 0);
         bottom.Controls.Add(hint);
 
         Controls.Add(grid); Controls.Add(bottom); Controls.Add(top);
@@ -351,7 +354,7 @@ class SendCheckForm : NovaForm
         KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape) { e.Handled = true; Back(); }
-            else if (e.KeyCode == Keys.Enter && !theirs.Focused && sendChecked.Enabled) { e.Handled = true; e.SuppressKeyPress = true; Send(true); }
+            else if (e.KeyCode == Keys.Enter && !theirs.Focused) { e.Handled = true; e.SuppressKeyPress = true; Send(false); }
         };
         FormClosing += (_, e) =>
         {
@@ -360,7 +363,13 @@ class SendCheckForm : NovaForm
             {
                 var a = MessageBox.Show(this, "This email is not sent yet.\n\nYes = send your original now\nNo = back to Outlook to edit (not sent)\nCancel = stay here", "🛡 Check before sending", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                 if (a == DialogResult.Cancel) { e.Cancel = true; return; }
-                if (a == DialogResult.Yes) { decided = true; cts?.Cancel(); BeginInvoke(() => Done("✓ Sent your original.")); e.Cancel = true; return; }
+                if (a == DialogResult.Yes)
+                {
+                    if (snap.Atts.Count == 0 && AttachWords.IsMatch(snap.Own) &&
+                        MessageBox.Show(this, "⚠ Missing attachment\n\nYour email mentions an attachment, but nothing is attached. Send your original without it?", "🛡 Missing attachment", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+                    { e.Cancel = true; return; }
+                    decided = true; cts?.Cancel(); BeginInvoke(() => Done("✓ Sent your original.")); e.Cancel = true; return;
+                }
                 Back(); return;
             }
             cts?.Cancel();
@@ -478,6 +487,7 @@ class SendCheckForm : NovaForm
 
     void Send(bool checkedVersion)
     {
+        if (!ConfirmSend(checkedVersion)) return;
         if (checkedVersion)
         {
             var text = theirs.Text.Trim();
@@ -492,6 +502,23 @@ class SendCheckForm : NovaForm
             }
         }
         Done(checkedVersion ? "✓ Sent the checked version." : "✓ Sent your original.");
+    }
+
+    /// <summary>Confirm before any send. If the email mentions an attachment but none is attached, stop and offer Add / Send-anyway / Cancel.</summary>
+    bool ConfirmSend(bool checkedVersion)
+    {
+        if (snap.Atts.Count == 0 && AttachWords.IsMatch(snap.Own))
+        {
+            var r = MessageBox.Show(this,
+                "⚠ Missing attachment\n\nYour email mentions an attachment, but nothing is attached.\n\nYes = Add the attachment now\nNo = Send anyway (without it)\nCancel = don't send",
+                "🛡 Missing attachment", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+            if (r == DialogResult.Yes) { Attach(); return false; }   // open the file picker; nothing sent
+            if (r != DialogResult.No) return false;                  // Cancel
+            return true;                                             // No = send anyway
+        }
+        var what = checkedVersion ? "the checked version" : "your original email";
+        return MessageBox.Show(this, $"Send {what}?\n\nNothing has been sent yet.", "🛡 Check before sending",
+            MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK;
     }
 
     void Back()
