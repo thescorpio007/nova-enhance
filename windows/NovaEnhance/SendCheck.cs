@@ -212,7 +212,7 @@ static class SendCheck
 
     // ------------------------------------------------------------------ the checks that need no AI
 
-    static readonly Regex AttachWords = new(@"\b(attach(ed|ment|ments)?|enclosed|herewith|find (the )?(file|document|drawing)s?)\b|مرفق|ci-joint|pièce jointe|anbei|im anhang", RegexOptions.IgnoreCase);
+    public static readonly Regex AttachWords = new(@"\b(attach(ed|ment|ments)?|enclosed|herewith|find (the )?(file|document|drawing)s?)\b|مرفق|ci-joint|pièce jointe|anbei|im anhang", RegexOptions.IgnoreCase);
     static readonly string[] Days = { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" };
     static readonly string[] Months = { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" };
 
@@ -365,7 +365,7 @@ class SendCheckForm : NovaForm
                 if (a == DialogResult.Cancel) { e.Cancel = true; return; }
                 if (a == DialogResult.Yes)
                 {
-                    if (snap.Atts.Count == 0 && AttachWords.IsMatch(snap.Own) &&
+                    if (snap.Atts.Count == 0 && SendCheck.AttachWords.IsMatch(snap.Own) &&
                         MessageBox.Show(this, "⚠ Missing attachment\n\nYour email mentions an attachment, but nothing is attached. Send your original without it?", "🛡 Missing attachment", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK)
                     { e.Cancel = true; return; }
                     decided = true; cts?.Cancel(); BeginInvoke(() => Done("✓ Sent your original.")); e.Cancel = true; return;
@@ -507,7 +507,7 @@ class SendCheckForm : NovaForm
     /// <summary>Confirm before any send. If the email mentions an attachment but none is attached, stop and offer Add / Send-anyway / Cancel.</summary>
     bool ConfirmSend(bool checkedVersion)
     {
-        if (snap.Atts.Count == 0 && AttachWords.IsMatch(snap.Own))
+        if (snap.Atts.Count == 0 && SendCheck.AttachWords.IsMatch(snap.Own))
         {
             var r = MessageBox.Show(this,
                 "⚠ Missing attachment\n\nYour email mentions an attachment, but nothing is attached.\n\nYes = Add the attachment now\nNo = Send anyway (without it)\nCancel = don't send",
